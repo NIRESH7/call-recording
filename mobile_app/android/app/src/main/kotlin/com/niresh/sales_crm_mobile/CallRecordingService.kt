@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -185,10 +186,15 @@ class CallRecordingService : Service() {
         } catch (_: Exception) {
         }
 
-        val audioPath = outputFile?.takeIf { it.exists() && it.length() > 0 }?.absolutePath ?: ""
+        val fallbackPath = outputFile?.takeIf { it.exists() && it.length() > 0 }?.absolutePath ?: ""
+        val callStartWindow = startTimeMs - 15_000L
 
-        // Automatically bring Sales CRM MainActivity back to the foreground (not dialer/home)
+        // Wait 1.5s so OEM System Dialer finishes flushing its crystal-clear 2-way recording file,
+        // then prefer the OEM 2-way file if present; otherwise fall back to our built-in Accessibility recording!
         mainHandler.postDelayed({
+            val oemPath = findAndCopyLatestOemRecording(callStartWindow)
+            val finalAudioPath = oemPath.ifEmpty { fallbackPath }
+
             val returnIntent = Intent(this, MainActivity::class.java).apply {
                 action = ACTION_CALL_FINISHED
                 addFlags(
@@ -199,7 +205,7 @@ class CallRecordingService : Service() {
                 putExtra(EXTRA_LEAD_ID, leadId)
                 putExtra(EXTRA_LEAD_NAME, leadName)
                 putExtra(EXTRA_PHONE, phone)
-                putExtra(EXTRA_AUDIO_PATH, audioPath)
+                putExtra(EXTRA_AUDIO_PATH, finalAudioPath)
                 putExtra(EXTRA_DURATION, durationSec)
             }
             try {
@@ -208,7 +214,56 @@ class CallRecordingService : Service() {
             }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
-        }, 450)
+        }, 1500)
+    }
+
+    private fun findAndCopyLatestOemRecording(sinceMs: Long): String {
+        val extRoot = Environment.getExternalStorageDirectory() ?: return ""
+        val candidateDirs = listOf(
+            "Recordings/Call",
+            "Recordings/Call Recordings",
+            "Recordings",
+            "MIUI/sound_recorder/call_rec",
+            "Record/Call",
+            "Record",
+            "Music/Recordings/Call Recordings",
+            "Music/Recordings",
+            "Call",
+            "Sounds/CallRecord",
+            "SoundRecorder/CallRec"
+        )
+        val audioExts = setOf("m4a", "mp3", "amr", "aac", "wav", "ogg", "3gp", "awb", "opus")
+
+        var newest: File? = null
+        for (rel in candidateDirs) {
+            val dir = File(extRoot, rel)
+            if (!dir.exists() || !dir.isDirectory) continue
+            try {
+                val files = dir.listFiles() ?: continue
+                for (f in files) {
+                    if (!f.isFile || f.length() < 2048) continue
+                    val ext = f.extension.lowercase()
+                    if (ext !in audioExts) continue
+                    if (f.lastModified() >= sinceMs) {
+                        if (newest == null || f.lastModified() > newest!!.lastModified()) {
+                            newest = f
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val found = newest ?: return ""
+        return try {
+            val destDir = File(filesDir, "call_recordings")
+            if (!destDir.exists()) destDir.mkdirs()
+            val dest = File(destDir, "oem_call_${leadId}_${System.currentTimeMillis()}.${found.extension}")
+            found.copyTo(dest, overwrite = true)
+            dest.absolutePath
+        } catch (_: Exception) {
+            found.absolutePath
+        }
     }
 
     private fun createNotificationChannel() {

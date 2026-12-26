@@ -19,6 +19,7 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
   bool _loading = true;
   bool _accessibilityOn = false;
   bool _overlayOn = false;
+  bool _storageOn = false;
   List<dynamic> _leads = [];
   List<dynamic> _calls = [];
 
@@ -48,10 +49,12 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
   Future<void> _checkNativeSetup() async {
     final acc = await CallBridge.instance.isAccessibilityEnabled();
     final ov = await CallBridge.instance.hasOverlayPermission();
+    final st = await CallBridge.instance.hasStoragePermission();
     if (mounted) {
       setState(() {
         _accessibilityOn = acc;
         _overlayOn = ov;
+        _storageOn = st;
       });
     }
   }
@@ -192,7 +195,7 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
   Widget _buildMyLeadsTab() {
     return Column(
       children: [
-        if (!_accessibilityOn || !_overlayOn)
+        if (!_accessibilityOn || !_overlayOn || !_storageOn)
           Card(
             color: const Color(0xFFFFFBEB),
             margin: const EdgeInsets.all(10),
@@ -201,11 +204,12 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('One-Time Android Setup (For Call Recording & Auto-Return)',
+                  const Text('One-Time Android Setup (2-Way Call Recording & Auto-Return)',
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 4,
                     children: [
                       if (!_accessibilityOn)
                         ActionChip(
@@ -223,6 +227,16 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
                           label: const Text('Allow Auto-Return Overlay'),
                           onPressed: () async {
                             await CallBridge.instance.requestOverlayPermission();
+                            await Future.delayed(const Duration(seconds: 1));
+                            _checkNativeSetup();
+                          },
+                        ),
+                      if (!_storageOn)
+                        ActionChip(
+                          avatar: const Icon(Icons.folder_open, size: 16),
+                          label: const Text('Allow 2-Way Call Folder Sync'),
+                          onPressed: () async {
+                            await CallBridge.instance.requestStoragePermission();
                             await Future.delayed(const Duration(seconds: 1));
                             _checkNativeSetup();
                           },

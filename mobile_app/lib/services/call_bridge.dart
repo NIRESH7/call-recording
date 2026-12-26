@@ -76,4 +76,13 @@ class CallBridge {
   Future<void> requestOverlayPermission() async {
     await _channel.invokeMethod('requestOverlayPermission');
   }
+
+  Future<bool> hasStoragePermission() async {
+    final res = await _channel.invokeMethod<bool>('hasStoragePermission');
+    return res ?? false;
+  }
+
+  Future<void> requestStoragePermission() async {
+    await _channel.invokeMethod('requestStoragePermission');
+  }
 }
