@@ -1,0 +1,97 @@
+package com.niresh.sales_crm_mobile
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private val CHANNEL = "com.niresh.sales_crm/call"
+    private var methodChannel: MethodChannel? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+
+        methodChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startDirectCallAndRecord" -> {
+                    val leadId = call.argument<Int>("leadId") ?: 0
+                    val leadName = call.argument<String>("leadName") ?: ""
+                    val phone = call.argument<String>("phone") ?: ""
+
+                    // 1. Start foreground call-recording & call-state watcher service
+                    val svcIntent = Intent(this, CallRecordingService::class.java).apply {
+                        putExtra(CallRecordingService.EXTRA_LEAD_ID, leadId)
+                        putExtra(CallRecordingService.EXTRA_LEAD_NAME, leadName)
+                        putExtra(CallRecordingService.EXTRA_PHONE, phone)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(svcIntent)
+                    } else {
+                        startService(svcIntent)
+                    }
+
+                    // 2. Place DIRECT cellular call (ACTION_CALL — skips call picker!)
+                    val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$phone"))
+                    startActivity(callIntent)
+                    result.success(true)
+                }
+
+                "isAccessibilityEnabled" -> {
+                    val enabledServices = Settings.Secure.getString(
+                        contentResolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                    ) ?: ""
+                    val isEnabled = enabledServices.contains(packageName)
+                    result.success(isEnabled)
+                }
+
+                "openAccessibilitySettings" -> {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    result.success(true)
+                }
+
+                "hasOverlayPermission" -> {
+                    val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        Settings.canDrawOverlays(this)
+                    } else {
+                        true
+                    }
+                    result.success(canDraw)
+                }
+
+                "requestOverlayPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                        val i = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(i)
+                    }
+                    result.success(true)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == CallRecordingService.ACTION_CALL_FINISHED) {
+            val payload = mapOf(
+                "leadId" to intent.getIntExtra(CallRecordingService.EXTRA_LEAD_ID, 0),
+                "leadName" to (intent.getStringExtra(CallRecordingService.EXTRA_LEAD_NAME) ?: ""),
+                "phone" to (intent.getStringExtra(CallRecordingService.EXTRA_PHONE) ?: ""),
+                "audioPath" to (intent.getStringExtra(CallRecordingService.EXTRA_AUDIO_PATH) ?: ""),
+                "durationSeconds" to intent.getIntExtra(CallRecordingService.EXTRA_DURATION, 0)
+            )
+            methodChannel?.invokeMethod("onCallCompleted", payload)
+        }
+    }
+}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Enables Android microphone sharing during sales calls and automatic return to Sales CRM when a call ends.</string>
+</resources>
