@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -14,6 +15,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.MediaStore
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
 import java.io.File
@@ -49,8 +51,10 @@ class CallRecordingService : Service() {
             val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val mode = audio?.mode ?: AudioManager.MODE_NORMAL
             if (sawOffHook && (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION)) {
-                // Give Android's telephony audio HAL 400ms to finish routing, then start VOICE_RECOGNITION
-                // using the active AccessibilityService context so Android 10+ shares mic audio instead of muting!
+                // Auto-enable Speakerphone & clear volume so 2-way voice is captured even on phones
+                // without built-in dialer call recording.
+                enableSpeakerphoneForCall(audio)
+
                 mainHandler.postDelayed({
                     if (!finished && !recordingStarted) {
                         startRecordingAudio()
@@ -59,6 +63,32 @@ class CallRecordingService : Service() {
             } else {
                 mainHandler.postDelayed(this, 300)
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun enableSpeakerphoneForCall(audio: AudioManager?) {
+        if (audio == null) return
+        try {
+            if (!audio.isWiredHeadsetOn && !audio.isBluetoothScoOn && !audio.isBluetoothA2dpOn) {
+                audio.isSpeakerphoneOn = true
+                val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+                val curVol = audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+                val targetVol = (maxVol * 0.85).toInt().coerceAtLeast(1)
+                if (curVol < targetVol) {
+                    audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun restoreSpeakerphone() {
+        try {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            audio?.isSpeakerphoneOn = false
+        } catch (_: Exception) {
         }
     }
 
@@ -99,8 +129,6 @@ class CallRecordingService : Service() {
             startForeground(NOTIF_ID, notif)
         }
 
-        // Wait for CALL_STATE_OFFHOOK + MODE_IN_CALL before starting MediaRecorder
-        // (starting before MODE_IN_CALL causes Android 10+ to silence the recorder once the call connects).
         registerCallStateWatcher()
         mainHandler.postDelayed(waitForInCallMode, 300)
 
@@ -113,7 +141,6 @@ class CallRecordingService : Service() {
         try {
             telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
         } catch (_: SecurityException) {
-            // Permission checked in Flutter prior to call
         }
     }
 
@@ -124,10 +151,8 @@ class CallRecordingService : Service() {
         val file = File(dir, "call_${leadId}_${System.currentTimeMillis()}.m4a")
         outputFile = file
 
-        // Use active AccessibilityService context when available (required for Android 10+ audio sharing)
         val recorderCtx: Context = SalesCallAccessibilityService.instance ?: this
 
-        // VOICE_RECOGNITION is the primary source permitted for Accessibility audio sharing during calls
         val sources = intArrayOf(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -164,7 +189,6 @@ class CallRecordingService : Service() {
         try {
             recorder?.stop()
         } catch (_: Exception) {
-            // Keep partial file if non-empty
         }
         try {
             recorder?.reset()
@@ -180,6 +204,7 @@ class CallRecordingService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         val durationSec = ((System.currentTimeMillis() - startTimeMs) / 1000L).toInt().coerceAtLeast(1)
         stopRecordingAudio()
+        restoreSpeakerphone()
 
         try {
             telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE)
@@ -189,10 +214,11 @@ class CallRecordingService : Service() {
         val fallbackPath = outputFile?.takeIf { it.exists() && it.length() > 0 }?.absolutePath ?: ""
         val callStartWindow = startTimeMs - 15_000L
 
-        // Wait 1.5s so OEM System Dialer finishes flushing its crystal-clear 2-way recording file,
-        // then prefer the OEM 2-way file if present; otherwise fall back to our built-in Accessibility recording!
+        // Wait 1.8s so any System Dialer finishes writing its 2-way recording file,
+        // then check universal MediaStore.Audio + recursive OEM folders before falling back to mic recording.
         mainHandler.postDelayed({
-            val oemPath = findAndCopyLatestOemRecording(callStartWindow)
+            val oemPath = findViaMediaStore(callStartWindow)
+                .ifEmpty { findAndCopyLatestOemRecording(callStartWindow) }
             val finalAudioPath = oemPath.ifEmpty { fallbackPath }
 
             val returnIntent = Intent(this, MainActivity::class.java).apply {
@@ -214,39 +240,82 @@ class CallRecordingService : Service() {
             }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
-        }, 1500)
+        }, 1800)
     }
 
+    /**
+     * Universal brand-agnostic MediaStore.Audio lookup: finds the newest audio file saved
+     * anywhere on external storage during this call (works across Samsung, Xiaomi, Vivo, Oppo, OnePlus, etc.).
+     */
+    private fun findViaMediaStore(sinceMs: Long): String {
+        val sinceSec = sinceMs / 1000L
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_MODIFIED
+        )
+        val selection = "${MediaStore.Audio.Media.DATE_MODIFIED} >= ? AND ${MediaStore.Audio.Media.SIZE} >= ?"
+        val selectionArgs = arrayOf(sinceSec.toString(), "2048")
+        val sortOrder = "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
+
+        try {
+            contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+                    val name = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)) ?: "oem_call.m4a"
+                    val ext = name.substringAfterLast('.', "m4a").lowercase()
+                    val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+
+                    val destDir = File(filesDir, "call_recordings")
+                    if (!destDir.exists()) destDir.mkdirs()
+                    val dest = File(destDir, "oem_call_${leadId}_${System.currentTimeMillis()}.$ext")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (dest.exists() && dest.length() >= 2048) {
+                        return dest.absolutePath
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return ""
+    }
+
+    /**
+     * Recursive fallback scan (depth 4) in case MediaStore hasn't indexed a brand-new recording yet.
+     */
     private fun findAndCopyLatestOemRecording(sinceMs: Long): String {
         val extRoot = Environment.getExternalStorageDirectory() ?: return ""
-        val candidateDirs = listOf(
-            "Recordings/Call",
-            "Recordings/Call Recordings",
+        val candidateRoots = listOf(
             "Recordings",
-            "MIUI/sound_recorder/call_rec",
-            "Record/Call",
             "Record",
-            "Music/Recordings/Call Recordings",
+            "MIUI/sound_recorder",
             "Music/Recordings",
             "Call",
-            "Sounds/CallRecord",
-            "SoundRecorder/CallRec"
+            "Sounds",
+            "SoundRecorder"
         )
         val audioExts = setOf("m4a", "mp3", "amr", "aac", "wav", "ogg", "3gp", "awb", "opus")
 
         var newest: File? = null
-        for (rel in candidateDirs) {
-            val dir = File(extRoot, rel)
-            if (!dir.exists() || !dir.isDirectory) continue
+        for (rel in candidateRoots) {
+            val root = File(extRoot, rel)
+            if (!root.exists() || !root.isDirectory) continue
             try {
-                val files = dir.listFiles() ?: continue
-                for (f in files) {
-                    if (!f.isFile || f.length() < 2048) continue
-                    val ext = f.extension.lowercase()
-                    if (ext !in audioExts) continue
-                    if (f.lastModified() >= sinceMs) {
-                        if (newest == null || f.lastModified() > newest!!.lastModified()) {
-                            newest = f
+                root.walkTopDown().maxDepth(4).forEach { f ->
+                    if (f.isFile && f.length() >= 2048 && f.extension.lowercase() in audioExts) {
+                        if (f.lastModified() >= sinceMs) {
+                            if (newest == null || f.lastModified() > newest!!.lastModified()) {
+                                newest = f
+                            }
                         }
                     }
                 }
@@ -298,6 +367,7 @@ class CallRecordingService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         stopRecordingAudio()
+        restoreSpeakerphone()
         try {
             telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE)
         } catch (_: Exception) {

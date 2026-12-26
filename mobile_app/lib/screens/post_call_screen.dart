@@ -135,7 +135,9 @@ class _PostCallScreenState extends State<PostCallScreen> {
                           const Text('Recorded Call Audio', style: TextStyle(fontWeight: FontWeight.bold)),
                           Text(
                             _audioExists
-                                ? 'Ready to listen & upload (.m4a)'
+                                ? (widget.event.audioPath.contains('oem_call_')
+                                    ? '2-Way System Dialer Recording synced!'
+                                    : 'Mic + Speakerphone Recording ready (.m4a)')
                                 : 'No audio captured (enable Accessibility & Mic permission)',
                             style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
                           ),
