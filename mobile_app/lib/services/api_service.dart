@@ -7,14 +7,14 @@ class ApiService {
   static final ApiService instance = ApiService._();
   ApiService._();
 
-  // Default to Android emulator localhost; configurable in Login screen for Wi-Fi IP or AWS EC2 IP
-  String baseUrl = 'http://10.0.2.2:8000';
+  // Default to live AWS EC2 backend; still configurable in Login screen
+  String baseUrl = 'http://3.109.200.133:8000';
   String? token;
   Map<String, dynamic>? currentUser;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    baseUrl = prefs.getString('server_url') ?? 'http://10.0.2.2:8000';
+    baseUrl = prefs.getString('server_url') ?? 'http://3.109.200.133:8000';
     token = prefs.getString('auth_token');
     final userStr = prefs.getString('auth_user');
     if (userStr != null) {
