@@ -1,5 +1,7 @@
 # Sales CRM & Android Call Recorder — Complete Install & Setup Guide
 
+![Sales CRM — Android Setup & Permissions Guide](docs/android_setup_guide.jpg)
+
 **Live AWS Backend & Swagger Docs:** `http://3.109.200.133:8000/docs` *(pre-configured as the default URL in the APK)*
 
 ---
