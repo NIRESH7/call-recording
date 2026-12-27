@@ -4,6 +4,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../services/api_service.dart';
 import '../services/call_bridge.dart';
 import '../widgets/call_audio_card.dart';
+import '../widgets/floating_curved_nav.dart';
 import 'login_screen.dart';
 import 'post_call_screen.dart';
 
@@ -582,12 +583,20 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
                 _buildCallHistoryTab(),
               ],
             ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.assignment_ind_outlined), label: 'My Leads'),
-          NavigationDestination(icon: Icon(Icons.history), label: 'Call History'),
+      bottomNavigationBar: FloatingCurvedNav(
+        currentIndex: _tab,
+        onTap: (i) => setState(() => _tab = i),
+        items: const [
+          FloatingNavItem(
+            label: 'My Leads',
+            icon: Icons.assignment_ind_outlined,
+            activeIcon: Icons.assignment_ind_rounded,
+          ),
+          FloatingNavItem(
+            label: 'Call History',
+            icon: Icons.history_outlined,
+            activeIcon: Icons.history_rounded,
+          ),
         ],
       ),
     );

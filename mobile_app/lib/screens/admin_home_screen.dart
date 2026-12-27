@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../widgets/call_audio_card.dart';
 import '../widgets/admin_overview.dart';
+import '../widgets/floating_curved_nav.dart';
 import '../widgets/manual_lead_form.dart';
 import 'login_screen.dart';
 
@@ -153,40 +154,19 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   }
 
   Future<void> _showAssignLeadDialog(Map<String, dynamic> lead) async {
-    int? chosen = lead['assigned_to'] as int?;
-    await showDialog(
+    final assigned = await showModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: Text('Assign "${lead['name']}"'),
-          content: DropdownButtonFormField<int?>(
-            value: chosen,
-            items: _salesTeam
-                .map(
-                  (s) => DropdownMenuItem<int?>(
-                    value: s['id'] as int,
-                    child: Text('${s['name']} (${s['assigned_leads']} leads)'),
-                  ),
-                )
-                .toList(),
-            onChanged: (v) => setS(() => chosen = v),
-            decoration: const InputDecoration(labelText: 'Select Sales Member'),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () async {
-                if (chosen == null) return;
-                await ApiService.instance.assignLeadsManual([lead['id'] as int], chosen!);
-                if (ctx.mounted) Navigator.pop(ctx);
-                _loadAll();
-              },
-              child: const Text('Assign'),
-            ),
-          ],
-        ),
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _AssignLeadSheet(
+        lead: lead,
+        salesTeam: _salesTeam,
       ),
     );
+    if (assigned == true) _loadAll();
   }
 
   Future<void> _showAddSalesDialog() async {
@@ -429,14 +409,31 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 _buildCallsTab(),
               ],
             ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Overview'),
-          NavigationDestination(icon: Icon(Icons.contacts_outlined), label: 'Leads'),
-          NavigationDestination(icon: Icon(Icons.groups_outlined), label: 'Sales Team'),
-          NavigationDestination(icon: Icon(Icons.headset_mic_outlined), label: 'Recordings'),
+      backgroundColor: AdminOverview.background,
+      bottomNavigationBar: FloatingCurvedNav(
+        currentIndex: _tab,
+        onTap: (i) => setState(() => _tab = i),
+        items: const [
+          FloatingNavItem(
+            label: 'Overview',
+            icon: Icons.dashboard_outlined,
+            activeIcon: Icons.dashboard_rounded,
+          ),
+          FloatingNavItem(
+            label: 'Leads',
+            icon: Icons.contacts_outlined,
+            activeIcon: Icons.contacts_rounded,
+          ),
+          FloatingNavItem(
+            label: 'Sales Team',
+            icon: Icons.groups_outlined,
+            activeIcon: Icons.groups_rounded,
+          ),
+          FloatingNavItem(
+            label: 'Recordings',
+            icon: Icons.headset_mic_outlined,
+            activeIcon: Icons.headset_mic_rounded,
+          ),
         ],
       ),
     );
@@ -984,6 +981,266 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AssignLeadSheet extends StatefulWidget {
+  const _AssignLeadSheet({
+    required this.lead,
+    required this.salesTeam,
+  });
+
+  final Map<String, dynamic> lead;
+  final List<dynamic> salesTeam;
+
+  @override
+  State<_AssignLeadSheet> createState() => _AssignLeadSheetState();
+}
+
+class _AssignLeadSheetState extends State<_AssignLeadSheet> {
+  static const _primary = Color(0xFF2B5BB5);
+  static const _tint = Color(0xFFEFF6FF);
+
+  int? _chosen;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _chosen = (widget.lead['assigned_to'] as num?)?.toInt();
+  }
+
+  Future<void> _confirm() async {
+    if (_saving || _chosen == null) return;
+    setState(() => _saving = true);
+    try {
+      final leadId = (widget.lead['id'] as num).toInt();
+      await ApiService.instance.assignLeadsManual([leadId], _chosen!);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to assign: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE2E8F0),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Text(
+                  'Assign to',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: AdminOverview.ink,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${widget.lead['name'] ?? 'Lead'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AdminOverview.muted,
+                      ),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFF1F5F9),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 17,
+                      color: AdminOverview.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (widget.salesTeam.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 18),
+                child: Text(
+                  'No sales members available. Add a sales rep first.',
+                  style: TextStyle(color: AdminOverview.muted, fontSize: 13.5),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (int i = 0; i < widget.salesTeam.length; i++) ...[
+                        _buildMemberRow(
+                          widget.salesTeam[i] as Map<String, dynamic>,
+                        ),
+                        if (i < widget.salesTeam.length - 1)
+                          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 46,
+              child: FilledButton(
+                onPressed: (_saving || _chosen == null) ? null : _confirm,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                ),
+                child: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        'Confirm Assignment',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMemberRow(Map<String, dynamic> s) {
+    final id = (s['id'] as num).toInt();
+    final name = (s['name'] as String?) ?? 'Member';
+    final count = (s['assigned_leads'] as num?)?.toInt() ?? 0;
+    final selected = _chosen == id;
+    final initial = name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : 'S';
+
+    return GestureDetector(
+      key: ValueKey<int>(id),
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (_chosen != id) setState(() => _chosen = id);
+      },
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? _tint : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: selected ? _primary : const Color(0xFFF1F5F9),
+                shape: BoxShape.circle,
+              ),
+              child: Text(
+                initial,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : AdminOverview.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? _primary : AdminOverview.ink,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: selected ? Colors.white : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '$count ${count == 1 ? 'lead' : 'leads'}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? _primary : AdminOverview.muted,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 20,
+              child: selected
+                  ? const Icon(Icons.check_rounded, size: 20, color: _primary)
+                  : null,
+            ),
+          ],
+        ),
       ),
     );
   }

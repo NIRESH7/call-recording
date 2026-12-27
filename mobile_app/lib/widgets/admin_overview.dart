@@ -51,8 +51,23 @@ class AdminOverview extends StatelessWidget {
           children: [
             // 1. Clean Conversion Summary Card
             Container(
-              padding: const EdgeInsets.all(18),
-              decoration: _cardDeco,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Colors.white, Color(0xFFF8FBFF)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: _border),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -104,7 +119,7 @@ class AdminOverview extends StatelessWidget {
                     child: LinearProgressIndicator(
                       value: ratio,
                       minHeight: 6,
-                      color: blue,
+                      color: const Color(0xFF2B5BB5),
                       backgroundColor: const Color(0xFFE2E8F0),
                     ),
                   ),
@@ -122,6 +137,8 @@ class AdminOverview extends StatelessWidget {
                     label: 'Total Leads',
                     value: '$total',
                     icon: Icons.contacts_outlined,
+                    iconColor: const Color(0xFF2B5BB5),
+                    iconBg: const Color(0xFFEFF6FF),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -130,6 +147,8 @@ class AdminOverview extends StatelessWidget {
                     label: 'Converted',
                     value: '$converted',
                     icon: Icons.check_circle_outline_rounded,
+                    iconColor: const Color(0xFF16A34A),
+                    iconBg: const Color(0xFFDCFCE7),
                   ),
                 ),
               ],
@@ -142,6 +161,8 @@ class AdminOverview extends StatelessWidget {
                     label: 'Sales Team',
                     value: '$salesCount',
                     icon: Icons.groups_outlined,
+                    iconColor: const Color(0xFF4F46E5),
+                    iconBg: const Color(0xFFEEF2FF),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -150,6 +171,8 @@ class AdminOverview extends StatelessWidget {
                     label: 'Unassigned',
                     value: '$unassigned',
                     icon: Icons.person_outline_rounded,
+                    iconColor: const Color(0xFFD97706),
+                    iconBg: const Color(0xFFFEF3C7),
                   ),
                 ),
               ],
@@ -256,8 +279,15 @@ class AdminOverview extends StatelessWidget {
 
   static final _cardDeco = BoxDecoration(
     color: Colors.white,
-    borderRadius: BorderRadius.circular(12),
+    borderRadius: BorderRadius.circular(16),
     border: Border.all(color: _border),
+    boxShadow: [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: 0.03),
+        blurRadius: 10,
+        offset: const Offset(0, 3),
+      ),
+    ],
   );
 }
 
@@ -266,11 +296,15 @@ class _DashboardTile extends StatelessWidget {
     required this.label,
     required this.value,
     required this.icon,
+    required this.iconColor,
+    required this.iconBg,
   });
 
   final String label;
   final String value;
   final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
 
   @override
   Widget build(BuildContext context) {
@@ -284,10 +318,17 @@ class _DashboardTile extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(label, style: const TextStyle(fontSize: 12.5, color: AdminOverview.muted)),
-              Icon(icon, size: 18, color: AdminOverview.blue),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, size: 16, color: iconColor),
+              ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
             value,
             style: const TextStyle(

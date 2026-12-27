@@ -232,13 +232,17 @@ class _CallAudioCardState extends State<CallAudioCard> {
                                     padding: EdgeInsets.zero,
                                     style: IconButton.styleFrom(
                                       backgroundColor: primary,
+                                      disabledBackgroundColor: primary,
                                       shape: const CircleBorder(),
                                     ),
                                     icon: _isLoading
                                         ? const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              color: Colors.white,
+                                              strokeWidth: 2.2,
+                                            ),
                                           )
                                         : Icon(
                                             _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
