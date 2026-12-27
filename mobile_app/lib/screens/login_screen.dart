@@ -149,10 +149,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   TweenAnimationBuilder<double>(
                     tween: Tween(begin: reduced ? 1.0 : 0.0, end: 1.0),
-                    duration: const Duration(milliseconds: 1400),
+                    duration: const Duration(milliseconds: 1100),
                     curve: Curves.easeOutCubic,
                     builder: (_, value, child) =>
-                        CustomPaint(painter: _Summits(value)),
+                        CustomPaint(painter: _CallWaveBanner(value)),
                   ),
                   Align(
                     alignment: Alignment.topCenter,
@@ -479,9 +479,9 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-class _Summits extends CustomPainter {
+class _CallWaveBanner extends CustomPainter {
   final double progress;
-  const _Summits(this.progress);
+  const _CallWaveBanner(this.progress);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -489,162 +489,88 @@ class _Summits extends CustomPainter {
     final h = size.height;
     final bounds = Offset.zero & size;
     canvas.clipRect(bounds);
+
+    // Rich Sales CRM Blue Gradient
     canvas.drawRect(
       bounds,
       Paint()
         ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF1240AE), Color(0xFF508FF4), Color(0xFFBFDFFF)],
-          stops: [0, .5, .83],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF103185), Color(0xFF2256CF), Color(0xFF4B89F5)],
+          stops: [0.0, 0.55, 1.0],
         ).createShader(bounds),
     );
-    final sun = Offset(w * .72, h * (.52 + .22 * (1 - progress)));
-    for (final radius in [.29, .22, .155]) {
+
+    // Subtle concentric call-signal rings on the right
+    final ringCenter = Offset(w * 0.80, h * 0.56);
+    for (final r in [0.46, 0.34, 0.22]) {
       canvas.drawCircle(
-        sun,
-        h * radius,
+        ringCenter,
+        h * r * (0.85 + 0.15 * progress),
         Paint()
-          ..color = radius == .155
-              ? const Color(0xFFFFEDBC)
-              : const Color(0x22FFFFFF),
+          ..color = const Color(0x16FFFFFF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
       );
     }
-    canvas.save();
-    canvas.scale(w, h);
-    void ridge(int color, double shift, List<double> points) {
-      final path = Path()..moveTo(0, 1);
-      for (var i = 0; i < points.length; i += 2) {
-        path.lineTo(points[i], points[i + 1] + shift * (1 - progress));
-      }
-      canvas.drawPath(
-        path
-          ..lineTo(1, 1)
-          ..close(),
-        Paint()..color = Color(color),
+    canvas.drawCircle(
+      ringCenter,
+      h * 0.14,
+      Paint()..color = const Color(0x18FFFFFF),
+    );
+
+    // Crisp animated 2-way Call Audio Waveform bars
+    final barHeights = [0.16, 0.30, 0.44, 0.24, 0.52, 0.36, 0.20, 0.40, 0.28, 0.18, 0.32, 0.14];
+    final barWidth = 5.0;
+    final gap = 8.0;
+    final totalW = barHeights.length * barWidth + (barHeights.length - 1) * gap;
+    final startX = w * 0.52 - totalW * 0.35;
+    final centerY = h * 0.62;
+    final barPaint = Paint()..color = const Color(0x4DFFFFFF);
+
+    for (var i = 0; i < barHeights.length; i++) {
+      final bh = h * barHeights[i] * progress;
+      final x = startX + i * (barWidth + gap);
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(x, centerY), width: barWidth, height: bh.clamp(6.0, h * 0.6)),
+        const Radius.circular(4),
       );
+      canvas.drawRRect(rect, barPaint);
     }
 
-    ridge(0xFF86B7F7, .04, [
-      0,
-      .58,
-      .14,
-      .51,
-      .27,
-      .59,
-      .39,
-      .46,
-      .48,
-      .56,
-      .52,
-      .54,
-      .64,
-      .65,
-      .8,
-      .52,
-      .88,
-      .6,
-      1,
-      .46,
-    ]);
-    ridge(0xFF518AE1, .08, [
-      0,
-      .55,
-      .16,
-      .65,
-      .32,
-      .57,
-      .44,
-      .67,
-      .5,
-      .65,
-      .64,
-      .73,
-      .84,
-      .59,
-      1,
-      .68,
-    ]);
-    ridge(0xFF2D64C1, .12, [
-      0,
-      .77,
-      .18,
-      .71,
-      .36,
-      .81,
-      .54,
-      .72,
-      .63,
-      .74,
-      .76,
-      .67,
-      .81,
-      .66,
-      .92,
-      .54,
-      1,
-      .5,
-    ]);
-    ridge(0xFF1748A0, .15, [
-      0,
-      .49,
-      .1,
-      .56,
-      .14,
-      .57,
-      .26,
-      .68,
-      .32,
-      .69,
-      .52,
-      .82,
-      .7,
-      .89,
-      1,
-      .78,
-    ]);
-    ridge(0xFF102F78, .2, [
-      0,
-      .72,
-      .16,
-      .78,
-      .25,
-      .77,
-      .43,
-      .86,
-      .6,
-      .8,
-      .71,
-      .79,
-      .9,
-      .67,
-      1,
-      .64,
-    ]);
-    canvas.restore();
-    final ink = Paint()
-      ..color = const Color(0xFF153E88)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
-    void bird(double x, double y, double span) {
-      canvas.save();
-      canvas.translate(w * x - 24 * (1 - progress), h * y);
-      canvas.drawPath(
-        Path()
-          ..moveTo(-span, -2)
-          ..quadraticBezierTo(-2, -2, 0, 2)
-          ..quadraticBezierTo(2, -3, span, -4),
-        ink,
-      );
-      canvas.restore();
+    // Subtle ascending Sales Conversion trend curve + data nodes
+    final trendPts = [
+      Offset(w * 0.06, h * 0.80),
+      Offset(w * 0.24, h * 0.72),
+      Offset(w * 0.42, h * 0.75),
+      Offset(w * 0.62, h * 0.62),
+      Offset(w * 0.80, h * 0.56),
+      Offset(w * 0.94, h * 0.44),
+    ];
+    final path = Path()..moveTo(trendPts.first.dx, trendPts.first.dy);
+    for (var i = 1; i < trendPts.length; i++) {
+      final prev = trendPts[i - 1];
+      final curr = trendPts[i];
+      final midX = (prev.dx + curr.dx) / 2;
+      path.cubicTo(midX, prev.dy, midX, curr.dy, curr.dx, curr.dy);
     }
 
-    bird(.48, .39, 7);
-    bird(.54, .33, 5);
-    bird(.57, .43, 4);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0x40FFFFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round,
+    );
+
+    final dotPaint = Paint()..color = const Color(0x88FFFFFF);
+    for (final pt in [trendPts[1], trendPts[3], trendPts[4]]) {
+      canvas.drawCircle(pt, 3.5 * progress, dotPaint);
+    }
   }
 
   @override
-  bool shouldRepaint(_Summits oldDelegate) => progress != oldDelegate.progress;
+  bool shouldRepaint(_CallWaveBanner oldDelegate) => progress != oldDelegate.progress;
 }
