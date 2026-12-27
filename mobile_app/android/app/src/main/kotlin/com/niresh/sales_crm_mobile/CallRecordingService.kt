@@ -8,6 +8,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
@@ -51,9 +52,10 @@ class CallRecordingService : Service() {
             val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val mode = audio?.mode ?: AudioManager.MODE_NORMAL
             if (sawOffHook && (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION)) {
-                // Auto-enable Speakerphone & clear volume so 2-way voice is captured even on phones
-                // without built-in dialer call recording.
+                // Auto-enable Speakerphone & clear volume (re-applied after dialer routing settles)
                 enableSpeakerphoneForCall(audio)
+                mainHandler.postDelayed({ if (!finished) enableSpeakerphoneForCall(audio) }, 700)
+                mainHandler.postDelayed({ if (!finished) enableSpeakerphoneForCall(audio) }, 1600)
 
                 mainHandler.postDelayed({
                     if (!finished && !recordingStarted) {
@@ -70,14 +72,21 @@ class CallRecordingService : Service() {
     private fun enableSpeakerphoneForCall(audio: AudioManager?) {
         if (audio == null) return
         try {
-            if (!audio.isWiredHeadsetOn && !audio.isBluetoothScoOn && !audio.isBluetoothA2dpOn) {
-                audio.isSpeakerphoneOn = true
-                val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-                val curVol = audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
-                val targetVol = (maxVol * 0.85).toInt().coerceAtLeast(1)
-                if (curVol < targetVol) {
-                    audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
+            if (audio.isWiredHeadsetOn || audio.isBluetoothScoOn || audio.isBluetoothA2dpOn) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = audio.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 }
+                if (speaker != null) {
+                    audio.setCommunicationDevice(speaker)
+                }
+            }
+            audio.isSpeakerphoneOn = true
+            val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+            val curVol = audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+            val targetVol = (maxVol * 0.85).toInt().coerceAtLeast(1)
+            if (curVol < targetVol) {
+                audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
             }
         } catch (_: Exception) {
         }
@@ -86,8 +95,11 @@ class CallRecordingService : Service() {
     @Suppress("DEPRECATION")
     private fun restoreSpeakerphone() {
         try {
-            val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            audio?.isSpeakerphoneOn = false
+            val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audio.clearCommunicationDevice()
+            }
+            audio.isSpeakerphoneOn = false
         } catch (_: Exception) {
         }
     }
