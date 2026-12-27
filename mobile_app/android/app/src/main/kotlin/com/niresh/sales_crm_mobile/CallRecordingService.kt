@@ -50,6 +50,9 @@ class CallRecordingService : Service() {
         const val MODE_VOICE_REC = "voice_rec"
         const val MODE_CAMCORDER = "camcorder"
         const val MODE_MIC = "mic"
+
+        @Volatile
+        var isCallActive: Boolean = false
     }
 
     private var recorder: MediaRecorder? = null
@@ -87,10 +90,30 @@ class CallRecordingService : Service() {
                         startRecordingAudio()
                     }
                 }, 400)
+
+                // Poll for the system dialer's built-in "Record" button every 1.2s for 18s
+                // (catches the exact second the client picks up and the Record button enables!)
+                scheduleAutoRecordChecks(15)
             } else {
                 mainHandler.postDelayed(this, 300)
             }
         }
+    }
+
+    private fun scheduleAutoRecordChecks(remainingAttempts: Int) {
+        if (finished || remainingAttempts <= 0 || SalesCallAccessibilityService.autoRecordTappedForCall) return
+        mainHandler.postDelayed({
+            if (finished) return@postDelayed
+            val tapped = SalesCallAccessibilityService.instance?.tryAutoTapDialerRecord() == true
+            if (!tapped) {
+                scheduleAutoRecordChecks(remainingAttempts - 1)
+            } else {
+                // One extra check 1s later to auto-accept any "Start recording?" confirmation popup
+                mainHandler.postDelayed({
+                    if (!finished) SalesCallAccessibilityService.instance?.tryAutoTapDialerRecord()
+                }, 1000)
+            }
+        }, 1200)
     }
 
     @Suppress("DEPRECATION")
@@ -158,6 +181,8 @@ class CallRecordingService : Service() {
         recordingStarted = false
         finished = false
         startTimeMs = System.currentTimeMillis()
+        isCallActive = true
+        SalesCallAccessibilityService.resetForNewCall()
 
         createNotificationChannel()
         val notif = buildNotification("Calling $leadName ($phone)...")
@@ -263,13 +288,14 @@ class CallRecordingService : Service() {
         val bufferSize = (minBuf * 4).coerceAtLeast(8192)
 
         val recorderCtx: Context = SalesCallAccessibilityService.instance ?: this
-        val candidateSources = mutableListOf<Int>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            candidateSources.add(MediaRecorder.AudioSource.UNPROCESSED)
-        }
-        candidateSources.add(MediaRecorder.AudioSource.CAMCORDER)
-        candidateSources.add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-        candidateSources.add(MediaRecorder.AudioSource.MIC)
+        // Android 10-15 ONLY allows VOICE_RECOGNITION (with Accessibility context) to receive
+        // non-silent audio during MODE_IN_CALL! Putting VOICE_RECOGNITION first prevents silent files.
+        val candidateSources = mutableListOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.CAMCORDER
+        )
 
         var chosenRecord: AudioRecord? = null
         for (src in candidateSources) {
@@ -459,6 +485,7 @@ class CallRecordingService : Service() {
     @Suppress("DEPRECATION")
     private fun finishCallAndReturnToApp() {
         finished = true
+        isCallActive = false
         mainHandler.removeCallbacksAndMessages(null)
         val durationSec = ((System.currentTimeMillis() - startTimeMs) / 1000L).toInt().coerceAtLeast(1)
         stopRecordingAudio()
@@ -472,7 +499,7 @@ class CallRecordingService : Service() {
         val fallbackPath = outputFile?.takeIf { it.exists() && it.length() > 44 }?.absolutePath ?: ""
         val callStartWindow = startTimeMs - 15_000L
 
-        // Wait 1.8s so any System Dialer finishes writing its 2-way recording file,
+        // Wait 2.5s so the System Dialer finishes writing its 2-way recording file,
         // then check universal MediaStore.Audio + recursive OEM folders before falling back to our boosted recording.
         mainHandler.postDelayed({
             val oemPath = findViaMediaStore(callStartWindow)
@@ -498,7 +525,7 @@ class CallRecordingService : Service() {
             }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
-        }, 1800)
+        }, 2500)
     }
 
     private fun findViaMediaStore(sinceMs: Long): String {
@@ -616,6 +643,7 @@ class CallRecordingService : Service() {
 
     @Suppress("DEPRECATION")
     override fun onDestroy() {
+        isCallActive = false
         mainHandler.removeCallbacksAndMessages(null)
         stopRecordingAudio()
         restoreSpeakerphone()
