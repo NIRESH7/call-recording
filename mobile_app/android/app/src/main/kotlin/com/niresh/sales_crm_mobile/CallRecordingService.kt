@@ -497,35 +497,56 @@ class CallRecordingService : Service() {
         }
 
         val fallbackPath = outputFile?.takeIf { it.exists() && it.length() > 44 }?.absolutePath ?: ""
-        val callStartWindow = startTimeMs - 15_000L
+        val callStartWindow = startTimeMs - 30_000L
 
-        // Wait 2.5s so the System Dialer finishes writing its 2-way recording file,
-        // then check universal MediaStore.Audio + recursive OEM folders before falling back to our boosted recording.
+        // Poll every 800ms for up to 6.4s so MIUI/Samsung/Vivo/ODialer finish encoding & flushing
+        // their crystal-clear 2-way call recording file before we open Post-Call Summary!
+        pollForOemRecordingAndReturn(
+            callStartWindow = callStartWindow,
+            fallbackPath = fallbackPath,
+            durationSec = durationSec,
+            attemptsLeft = 8
+        )
+    }
+
+    private fun pollForOemRecordingAndReturn(
+        callStartWindow: Long,
+        fallbackPath: String,
+        durationSec: Int,
+        attemptsLeft: Int
+    ) {
+        val delayMs = if (attemptsLeft == 8) 1600L else 800L
         mainHandler.postDelayed({
-            val oemPath = findViaMediaStore(callStartWindow)
-                .ifEmpty { findAndCopyLatestOemRecording(callStartWindow) }
-            val finalAudioPath = oemPath.ifEmpty { fallbackPath }
+            // Check direct OEM folders FIRST (instant on MIUI/Vivo/Samsung/ODialer even before MediaStore indexes),
+            // then check universal MediaStore.Audio.
+            val oemPath = findAndCopyLatestOemRecording(callStartWindow)
+                .ifEmpty { findViaMediaStore(callStartWindow) }
 
-            val returnIntent = Intent(this, MainActivity::class.java).apply {
-                action = ACTION_CALL_FINISHED
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                )
-                putExtra(EXTRA_LEAD_ID, leadId)
-                putExtra(EXTRA_LEAD_NAME, leadName)
-                putExtra(EXTRA_PHONE, phone)
-                putExtra(EXTRA_AUDIO_PATH, finalAudioPath)
-                putExtra(EXTRA_DURATION, durationSec)
+            if (oemPath.isNotEmpty() || attemptsLeft <= 1) {
+                val finalAudioPath = oemPath.ifEmpty { fallbackPath }
+                val returnIntent = Intent(this, MainActivity::class.java).apply {
+                    action = ACTION_CALL_FINISHED
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    )
+                    putExtra(EXTRA_LEAD_ID, leadId)
+                    putExtra(EXTRA_LEAD_NAME, leadName)
+                    putExtra(EXTRA_PHONE, phone)
+                    putExtra(EXTRA_AUDIO_PATH, finalAudioPath)
+                    putExtra(EXTRA_DURATION, durationSec)
+                }
+                try {
+                    startActivity(returnIntent)
+                } catch (_: Exception) {
+                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            } else {
+                pollForOemRecordingAndReturn(callStartWindow, fallbackPath, durationSec, attemptsLeft - 1)
             }
-            try {
-                startActivity(returnIntent)
-            } catch (_: Exception) {
-            }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }, 2500)
+        }, delayMs)
     }
 
     private fun findViaMediaStore(sinceMs: Long): String {
@@ -573,13 +594,17 @@ class CallRecordingService : Service() {
     private fun findAndCopyLatestOemRecording(sinceMs: Long): String {
         val extRoot = Environment.getExternalStorageDirectory() ?: return ""
         val candidateRoots = listOf(
-            "Recordings",
-            "Recordings/Call Recordings",
-            "Music/Recordings",
-            "Music/Recordings/Call Recordings",
-            "Record",
+            "MIUI/sound_recorder/call_rec",
             "MIUI/sound_recorder",
+            "Recordings/Call",
+            "Recordings/Call Recordings",
+            "Recordings",
+            "Music/Recordings/Call Recordings",
+            "Music/Recordings",
+            "Record/Call",
+            "Record",
             "Call",
+            "Sounds/CallRecord",
             "Sounds",
             "SoundRecorder"
         )
