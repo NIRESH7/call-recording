@@ -135,12 +135,14 @@ class _PostCallScreenState extends State<PostCallScreen> {
                           const Text('Recorded Call Audio', style: TextStyle(fontWeight: FontWeight.bold)),
                           Text(
                             _audioExists
-                                ? (widget.event.audioPath.contains('oem_call_')
-                                    ? '2-Way System Dialer Recording synced!'
-                                    : widget.event.audioPath.contains('boost_call_')
-                                        ? 'Cube ACR Raw + 3.5x Boost Recording ready (.wav)'
-                                        : 'Mic + Speakerphone Recording ready (.m4a)')
-                                : 'No audio captured (try Cloud Call or switch Mic Mode)',
+                                ? (widget.event.audioPath.contains('hd_voice_call_')
+                                    ? 'HD 2-Way VOICE_CALL Recording ready! (.wav)'
+                                    : widget.event.audioPath.contains('oem_call_')
+                                        ? '2-Way System Dialer Recording synced!'
+                                        : widget.event.audioPath.contains('boost_call_')
+                                            ? 'Cube ACR Raw + 3.5x Boost Recording ready (.wav)'
+                                            : 'Mic + Speakerphone Recording ready (.m4a)')
+                                : 'No audio captured (enable Wireless ADB HD 2-Way or Accessibility)',
                             style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
                           ),
                         ],

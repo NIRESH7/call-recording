@@ -87,4 +87,25 @@ class CallBridge {
   Future<void> requestStoragePermission() async {
     await _channel.invokeMethod('requestStoragePermission');
   }
+
+  Future<Map<String, dynamic>> getWirelessAdbStatus() async {
+    try {
+      final res = await _channel.invokeMethod<Map>('getWirelessAdbStatus');
+      return Map<String, dynamic>.from(res ?? {});
+    } catch (_) {
+      return {'supported': false, 'paired': false, 'connected': false};
+    }
+  }
+
+  Future<Map<String, dynamic>> pairWirelessAdb({required int port, required String code}) async {
+    final res = await _channel.invokeMethod<Map>('pairWirelessAdb', {
+      'port': port,
+      'code': code,
+    });
+    return Map<String, dynamic>.from(res ?? {'success': false, 'message': 'Unknown error'});
+  }
+
+  Future<void> openDeveloperOptions() async {
+    await _channel.invokeMethod('openDeveloperOptions');
+  }
 }

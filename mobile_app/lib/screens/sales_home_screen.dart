@@ -20,6 +20,9 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
   bool _accessibilityOn = false;
   bool _overlayOn = false;
   bool _storageOn = false;
+  bool _adbSupported = false;
+  bool _adbPaired = false;
+  bool _adbConnected = false;
   List<dynamic> _leads = [];
   List<dynamic> _calls = [];
 
@@ -50,13 +53,107 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
     final acc = await CallBridge.instance.isAccessibilityEnabled();
     final ov = await CallBridge.instance.hasOverlayPermission();
     final st = await CallBridge.instance.hasStoragePermission();
+    final adb = await CallBridge.instance.getWirelessAdbStatus();
     if (mounted) {
       setState(() {
         _accessibilityOn = acc;
         _overlayOn = ov;
         _storageOn = st;
+        _adbSupported = adb['supported'] == true;
+        _adbPaired = adb['paired'] == true;
+        _adbConnected = adb['connected'] == true;
       });
     }
+  }
+
+  Future<void> _showWirelessAdbPairDialog() async {
+    final portCtrl = TextEditingController();
+    final codeCtrl = TextEditingController();
+    bool pairing = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Enable HD 2-Way (Wireless ADB)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'One-time 30s setup (100% Free, 1 APK, works on Realme/Pixel/Samsung/all Android 11+):\n'
+                  '1. Tap "Open Developer Options" below.\n'
+                  '2. Turn ON Wireless Debugging.\n'
+                  '3. Tap "Pair device with pairing code" (use Split-Screen to view the 5-digit Port & 6-digit Code).',
+                  style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => CallBridge.instance.openDeveloperOptions(),
+                  icon: const Icon(Icons.developer_mode, size: 18),
+                  label: const Text('Open Developer Options'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: portCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Pairing Port (5 digits)',
+                    hintText: 'e.g. 37415',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: codeCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: '6-Digit Pairing Code',
+                    hintText: 'e.g. 482910',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: pairing
+                  ? null
+                  : () async {
+                      final port = int.tryParse(portCtrl.text.trim()) ?? 0;
+                      final code = codeCtrl.text.trim();
+                      if (port <= 0 || code.length < 6) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Enter valid 5-digit Port and 6-digit Code')),
+                        );
+                        return;
+                      }
+                      setS(() => pairing = true);
+                      final res = await CallBridge.instance.pairWirelessAdb(port: port, code: code);
+                      setS(() => pairing = false);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(res['message']?.toString() ?? 'Done'),
+                          backgroundColor: res['success'] == true ? Colors.green.shade700 : Colors.red.shade700,
+                        ),
+                      );
+                      if (res['success'] == true && ctx.mounted) {
+                        Navigator.pop(ctx);
+                        _checkNativeSetup();
+                      }
+                    },
+              child: Text(pairing ? 'Pairing...' : 'Pair & Activate'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadAll() async {
@@ -201,7 +298,33 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
   Widget _buildMyLeadsTab() {
     return Column(
       children: [
-        if (!_accessibilityOn || !_overlayOn || !_storageOn)
+        if (_adbPaired)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+            child: Row(
+              children: [
+                Icon(
+                  _adbConnected ? Icons.hd : Icons.wifi_tethering,
+                  size: 16,
+                  color: _adbConnected ? Colors.green.shade700 : Colors.orange.shade800,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _adbConnected
+                        ? 'HD 2-Way VOICE_CALL Active (Standalone Wireless ADB)'
+                        : 'Wireless ADB Paired — turn ON Wireless Debugging for HD 2-Way',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: _adbConnected ? Colors.green.shade800 : Colors.orange.shade900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (!_accessibilityOn || !_overlayOn || !_storageOn || (_adbSupported && !_adbPaired))
           Card(
             color: const Color(0xFFFFFBEB),
             margin: const EdgeInsets.all(10),
@@ -217,6 +340,12 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
                     spacing: 8,
                     runSpacing: 4,
                     children: [
+                      if (_adbSupported && !_adbPaired)
+                        ActionChip(
+                          avatar: const Icon(Icons.hd, size: 16, color: Color(0xFF1E3A8A)),
+                          label: const Text('Enable HD 2-Way (Wireless ADB)'),
+                          onPressed: _showWirelessAdbPairDialog,
+                        ),
                       if (!_accessibilityOn)
                         ActionChip(
                           avatar: const Icon(Icons.accessibility_new, size: 16),

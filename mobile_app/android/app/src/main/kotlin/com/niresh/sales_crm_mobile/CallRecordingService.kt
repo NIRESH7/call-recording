@@ -63,6 +63,9 @@ class CallRecordingService : Service() {
     private var pcmThread: Thread? = null
 
     private var outputFile: File? = null
+    private var adbTmpWavPath: String = ""
+    private var adbStopFlagPath: String = ""
+    @Volatile private var adbRecorderStarted: Boolean = false
     private var leadId: Int = 0
     private var leadName: String = ""
     private var phone: String = ""
@@ -180,6 +183,9 @@ class CallRecordingService : Service() {
         sawOffHook = false
         recordingStarted = false
         finished = false
+        adbRecorderStarted = false
+        adbTmpWavPath = ""
+        adbStopFlagPath = ""
         startTimeMs = System.currentTimeMillis()
         isCallActive = true
         SalesCallAccessibilityService.resetForNewCall()
@@ -212,7 +218,22 @@ class CallRecordingService : Service() {
         val dir = File(filesDir, "call_recordings")
         if (!dir.exists()) dir.mkdirs()
 
-        // Cube ACR style low-level AudioRecord + Echo Canceler OFF + 3.5x Gain Boost
+        // Priority 1: Standalone Wireless ADB uid=2000 VOICE_CALL recorder (true 2-way audio on ALL Android 11-15!)
+        val adbMgr = LocalAdbManager.getInstance(this)
+        if (adbMgr.isPaired()) {
+            val ts = System.currentTimeMillis()
+            val tmpWav = "/data/local/tmp/sales_crm_${leadId}_$ts.wav"
+            val stopFlag = "/data/local/tmp/sales_crm_${leadId}_$ts.stop"
+            adbTmpWavPath = tmpWav
+            adbStopFlagPath = stopFlag
+            thread(start = true, name = "SalesCrmAdbStart") {
+                if (adbMgr.startPrivilegedVoiceCallRecording(tmpWav, stopFlag)) {
+                    adbRecorderStarted = true
+                }
+            }
+        }
+
+        // Cube ACR style low-level AudioRecord + Echo Canceler OFF + 3.5x Gain Boost (backup)
         if (audioMode == MODE_RAW_BOOST) {
             val wavFile = File(dir, "boost_call_${leadId}_${System.currentTimeMillis()}.wav")
             if (startBoostedAudioRecord(wavFile)) {
@@ -499,14 +520,56 @@ class CallRecordingService : Service() {
         val fallbackPath = outputFile?.takeIf { it.exists() && it.length() > 44 }?.absolutePath ?: ""
         val callStartWindow = startTimeMs - 30_000L
 
-        // Poll every 800ms for up to 6.4s so MIUI/Samsung/Vivo/ODialer finish encoding & flushing
-        // their crystal-clear 2-way call recording file before we open Post-Call Summary!
+        // If Priority-1 Wireless ADB VOICE_CALL recorder ran, pull its crystal-clear 2-way WAV first!
+        if (adbRecorderStarted && adbTmpWavPath.isNotEmpty()) {
+            val tmpWav = adbTmpWavPath
+            val stopFlag = adbStopFlagPath
+            thread(start = true, name = "SalesCrmAdbStop") {
+                val destDir = File(filesDir, "call_recordings")
+                if (!destDir.exists()) destDir.mkdirs()
+                val destFile = File(destDir, "hd_voice_call_${leadId}_${System.currentTimeMillis()}.wav")
+                val adbPath = LocalAdbManager.getInstance(this)
+                    .stopPrivilegedVoiceCallRecording(tmpWav, stopFlag, destFile)
+                mainHandler.post {
+                    if (adbPath.isNotEmpty()) {
+                        deliverCallResultAndStop(adbPath, durationSec)
+                    } else {
+                        pollForOemRecordingAndReturn(callStartWindow, fallbackPath, durationSec, 8)
+                    }
+                }
+            }
+            return
+        }
+
+        // Priority 2: Poll every 800ms for up to 6.4s so MIUI/Samsung/Vivo/ODialer finish flushing 2-way audio
         pollForOemRecordingAndReturn(
             callStartWindow = callStartWindow,
             fallbackPath = fallbackPath,
             durationSec = durationSec,
             attemptsLeft = 8
         )
+    }
+
+    private fun deliverCallResultAndStop(finalAudioPath: String, durationSec: Int) {
+        val returnIntent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_CALL_FINISHED
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+            putExtra(EXTRA_LEAD_ID, leadId)
+            putExtra(EXTRA_LEAD_NAME, leadName)
+            putExtra(EXTRA_PHONE, phone)
+            putExtra(EXTRA_AUDIO_PATH, finalAudioPath)
+            putExtra(EXTRA_DURATION, durationSec)
+        }
+        try {
+            startActivity(returnIntent)
+        } catch (_: Exception) {
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun pollForOemRecordingAndReturn(
@@ -517,32 +580,11 @@ class CallRecordingService : Service() {
     ) {
         val delayMs = if (attemptsLeft == 8) 1600L else 800L
         mainHandler.postDelayed({
-            // Check direct OEM folders FIRST (instant on MIUI/Vivo/Samsung/ODialer even before MediaStore indexes),
-            // then check universal MediaStore.Audio.
             val oemPath = findAndCopyLatestOemRecording(callStartWindow)
                 .ifEmpty { findViaMediaStore(callStartWindow) }
 
             if (oemPath.isNotEmpty() || attemptsLeft <= 1) {
-                val finalAudioPath = oemPath.ifEmpty { fallbackPath }
-                val returnIntent = Intent(this, MainActivity::class.java).apply {
-                    action = ACTION_CALL_FINISHED
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                    )
-                    putExtra(EXTRA_LEAD_ID, leadId)
-                    putExtra(EXTRA_LEAD_NAME, leadName)
-                    putExtra(EXTRA_PHONE, phone)
-                    putExtra(EXTRA_AUDIO_PATH, finalAudioPath)
-                    putExtra(EXTRA_DURATION, durationSec)
-                }
-                try {
-                    startActivity(returnIntent)
-                } catch (_: Exception) {
-                }
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                deliverCallResultAndStop(oemPath.ifEmpty { fallbackPath }, durationSec)
             } else {
                 pollForOemRecordingAndReturn(callStartWindow, fallbackPath, durationSec, attemptsLeft - 1)
             }

@@ -6,12 +6,15 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.niresh.sales_crm/call"
@@ -113,6 +116,42 @@ class MainActivity : FlutterActivity() {
                             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
                             2002
                         )
+                    }
+                    result.success(true)
+                }
+
+                "getWirelessAdbStatus" -> {
+                    val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    val mgr = LocalAdbManager.getInstance(this)
+                    val paired = supported && mgr.isPaired()
+                    if (!paired) {
+                        result.success(mapOf("supported" to supported, "paired" to false, "connected" to false))
+                    } else {
+                        thread(start = true) {
+                            val connected = mgr.tryAutoConnect()
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(mapOf("supported" to supported, "paired" to true, "connected" to connected))
+                            }
+                        }
+                    }
+                }
+
+                "pairWirelessAdb" -> {
+                    val port = call.argument<Int>("port") ?: 0
+                    val code = call.argument<String>("code") ?: ""
+                    thread(start = true) {
+                        val (ok, msg) = LocalAdbManager.getInstance(this).pairAndConnect(port, code)
+                        Handler(Looper.getMainLooper()).post {
+                            result.success(mapOf("success" to ok, "message" to msg))
+                        }
+                    }
+                }
+
+                "openDeveloperOptions" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } catch (_: Exception) {
+                        startActivity(Intent(Settings.ACTION_SETTINGS))
                     }
                     result.success(true)
                 }
