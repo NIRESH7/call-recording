@@ -11,13 +11,12 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  String _selectedRole = 'admin'; // 'admin' or 'sales'
+  String _selectedRole = 'admin';
   final _emailCtrl = TextEditingController(text: 'admin@salescrm.com');
   final _passCtrl = TextEditingController(text: 'admin123');
   final _urlCtrl = TextEditingController(text: ApiService.instance.baseUrl);
   bool _loading = false;
   bool _obscurePassword = true;
-  bool _showServerConfig = false;
 
   void _selectRole(String role) {
     setState(() {
@@ -30,6 +29,39 @@ class _LoginScreenState extends State<LoginScreen> {
         _passCtrl.text = 'sales123';
       }
     });
+  }
+
+  Future<void> _showServerDialog() async {
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Server URL', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        content: TextField(
+          controller: _urlCtrl,
+          decoration: InputDecoration(
+            hintText: 'http://3.109.200.133:8000',
+            filled: true,
+            fillColor: const Color(0xFFF4F6F8),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F172A)),
+            onPressed: () async {
+              await ApiService.instance.setBaseUrl(_urlCtrl.text);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _doLogin() async {
@@ -46,9 +78,9 @@ class _LoginScreenState extends State<LoginScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'This account is a ${actualRole.toUpperCase()} account. Switch to ${actualRole == 'admin' ? 'Admin' : 'Sales'} tab to sign in.',
+              'This is a ${actualRole.toUpperCase()} account. Switch to ${actualRole == 'admin' ? 'Admin' : 'Sales'} at the top.',
             ),
-            backgroundColor: Colors.orange.shade800,
+            backgroundColor: const Color(0xFF0F172A),
           ),
         );
         return;
@@ -79,219 +111,222 @@ class _LoginScreenState extends State<LoginScreen> {
     final isAdmin = _selectedRole == 'admin';
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: Colors.white,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+        child: Column(
+          children: [
+            // Ultra-clean Top Header: Brand + Discreet Settings Icon
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 14, 14, 6),
+              child: Row(
                 children: [
-                  // Minimalist Brand Header
                   Container(
-                    width: 60,
-                    height: 60,
+                    width: 34,
+                    height: 34,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFEFF6FF),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xFFDBEAFE)),
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(
-                      Icons.phone_in_talk_rounded,
-                      size: 30,
-                      color: Color(0xFF1E3A8A),
-                    ),
+                    child: const Icon(Icons.graphic_eq_rounded, size: 19, color: Colors.white),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(width: 10),
                   const Text(
-                    'Sales CRM & Call Recorder',
-                    textAlign: TextAlign.center,
+                    'CallPulse',
                     style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
                       color: Color(0xFF0F172A),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Sign in to continue',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: Colors.grey.shade600,
-                    ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: _showServerDialog,
+                    tooltip: 'Server Settings',
+                    icon: Icon(Icons.settings_outlined, size: 20, color: Colors.grey.shade500),
                   ),
-                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
 
-                  // Main Minimalist Login Card
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 24,
-                          offset: const Offset(0, 8),
+            // Clean Body
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Bold Minimalist Title
+                      Text(
+                        isAdmin ? 'Admin sign in' : 'Sales sign in',
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.7,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        isAdmin
+                            ? 'Manage leads, team assignments & call insights'
+                            : 'Call your assigned leads & log follow-ups',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade500,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 28),
+
+                      // Sleek Segmented Role Switcher
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _MinimalRoleTab(
+                                label: 'Admin',
+                                selected: isAdmin,
+                                onTap: () => _selectRole('admin'),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MinimalRoleTab(
+                                label: 'Sales',
+                                selected: !isAdmin,
+                                onTap: () => _selectRole('sales'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 28),
+
+                      // Email Label + Borderless Soft Input
+                      const Text(
+                        'Email',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
+                        style: const TextStyle(fontSize: 15, color: Color(0xFF0F172A)),
+                        decoration: InputDecoration(
+                          hintText: 'name@company.com',
+                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          filled: true,
+                          fillColor: const Color(0xFFF4F6F8),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+
+                      // Password Label + Borderless Soft Input
+                      const Text(
+                        'Password',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _passCtrl,
+                        obscureText: _obscurePassword,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _loading ? null : _doLogin(),
+                        style: const TextStyle(fontSize: 15, color: Color(0xFF0F172A)),
+                        decoration: InputDecoration(
+                          hintText: 'Enter password',
+                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                              size: 20,
+                              color: Colors.grey.shade500,
+                            ),
+                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                          ),
+                          filled: true,
+                          fillColor: const Color(0xFFF4F6F8),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
+                          ),
+                        ),
+                      ),
+
+                      if (!isAdmin) ...[
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Text('Demo: ', style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
+                            GestureDetector(
+                              onTap: () {
+                                _emailCtrl.text = 'sales1@salescrm.com';
+                                _passCtrl.text = 'sales123';
+                              },
+                              child: const Text(
+                                'Sales 1',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: Text('·', style: TextStyle(color: Colors.grey.shade400)),
+                            ),
+                            GestureDetector(
+                              onTap: () {
+                                _emailCtrl.text = 'sales2@salescrm.com';
+                                _passCtrl.text = 'sales123';
+                              },
+                              child: const Text(
+                                'Sales 2',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ),
-                    padding: const EdgeInsets.all(22),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Top Role Switcher Header (Admin | Sales)
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: _RoleHeaderTab(
-                                  label: 'Admin',
-                                  icon: Icons.admin_panel_settings_outlined,
-                                  selected: isAdmin,
-                                  onTap: () => _selectRole('admin'),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: _RoleHeaderTab(
-                                  label: 'Sales',
-                                  icon: Icons.support_agent_rounded,
-                                  selected: !isAdmin,
-                                  onTap: () => _selectRole('sales'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 22),
 
-                        // Email Input
-                        TextField(
-                          controller: _emailCtrl,
-                          keyboardType: TextInputType.emailAddress,
-                          textInputAction: TextInputAction.next,
-                          decoration: InputDecoration(
-                            labelText: 'Email Address',
-                            prefixIcon: const Icon(Icons.mail_outline_rounded, size: 20),
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(color: Color(0xFF1E3A8A), width: 1.5),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
+                      const SizedBox(height: 32),
 
-                        // Password Input
-                        TextField(
-                          controller: _passCtrl,
-                          obscureText: _obscurePassword,
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _loading ? null : _doLogin(),
-                          decoration: InputDecoration(
-                            labelText: 'Password',
-                            prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                                size: 20,
-                                color: Colors.grey.shade600,
-                              ),
-                              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                            ),
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(color: Color(0xFF1E3A8A), width: 1.5),
-                            ),
-                          ),
-                        ),
-
-                        // Subtle Sales Demo Switch (Sales 1 / Sales 2)
-                        if (!isAdmin) ...[
-                          const SizedBox(height: 10),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text('Quick fill: ', style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () {
-                                  _emailCtrl.text = 'sales1@salescrm.com';
-                                  _passCtrl.text = 'sales123';
-                                },
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                  child: Text(
-                                    'Sales 1',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF1E3A8A),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Text('·', style: TextStyle(color: Colors.grey.shade400)),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () {
-                                  _emailCtrl.text = 'sales2@salescrm.com';
-                                  _passCtrl.text = 'sales123';
-                                },
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                  child: Text(
-                                    'Sales 2',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF1E3A8A),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-
-                        const SizedBox(height: 22),
-
-                        // Primary Sign In Button
-                        FilledButton(
+                      // Sleek Full-Width Primary Button
+                      SizedBox(
+                        height: 54,
+                        child: FilledButton(
                           onPressed: _loading ? null : _doLogin,
                           style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF1E3A8A),
+                            backgroundColor: const Color(0xFF0F172A),
                             foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 15),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
@@ -303,62 +338,31 @@ class _LoginScreenState extends State<LoginScreen> {
                                   width: 20,
                                   child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                                 )
-                              : Text(
-                                  isAdmin ? 'Sign in as Admin' : 'Sign in as Sales',
-                                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                              : const Text(
+                                  'Continue',
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, letterSpacing: -0.2),
                                 ),
                         ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // Discreet Server URL Config
-                  TextButton.icon(
-                    onPressed: () => setState(() => _showServerConfig = !_showServerConfig),
-                    style: TextButton.styleFrom(foregroundColor: Colors.grey.shade600),
-                    icon: const Icon(Icons.tune_rounded, size: 16),
-                    label: Text(
-                      _showServerConfig ? 'Hide Server Settings' : 'Server Settings',
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-                  if (_showServerConfig) ...[
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _urlCtrl,
-                      decoration: InputDecoration(
-                        labelText: 'Backend URL',
-                        hintText: 'http://3.109.200.133:8000',
-                        filled: true,
-                        fillColor: Colors.white,
-                        isDense: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
                       ),
-                    ),
-                  ],
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _RoleHeaderTab extends StatelessWidget {
+class _MinimalRoleTab extends StatelessWidget {
   final String label;
-  final IconData icon;
   final bool selected;
   final VoidCallback onTap;
 
-  const _RoleHeaderTab({
+  const _MinimalRoleTab({
     required this.label,
-    required this.icon,
     required this.selected,
     required this.onTap,
   });
@@ -372,36 +376,17 @@ class _RoleHeaderTab extends StatelessWidget {
         curve: Curves.easeOut,
         padding: const EdgeInsets.symmetric(vertical: 11),
         decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.transparent,
+          color: selected ? const Color(0xFF0F172A) : Colors.transparent,
           borderRadius: BorderRadius.circular(11),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: selected ? const Color(0xFF1E3A8A) : Colors.grey.shade600,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? const Color(0xFF0F172A) : Colors.grey.shade600,
-              ),
-            ),
-          ],
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? Colors.white : const Color(0xFF64748B),
+          ),
         ),
       ),
     );
