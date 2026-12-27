@@ -51,11 +51,13 @@ class CallBridge {
     required int leadId,
     required String leadName,
     required String phone,
+    String audioMode = 'raw_boost',
   }) async {
     await _channel.invokeMethod('startDirectCallAndRecord', {
       'leadId': leadId,
       'leadName': leadName,
       'phone': phone,
+      'audioMode': audioMode,
     });
   }
 

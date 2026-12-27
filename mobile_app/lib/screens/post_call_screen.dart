@@ -137,8 +137,10 @@ class _PostCallScreenState extends State<PostCallScreen> {
                             _audioExists
                                 ? (widget.event.audioPath.contains('oem_call_')
                                     ? '2-Way System Dialer Recording synced!'
-                                    : 'Mic + Speakerphone Recording ready (.m4a)')
-                                : 'No audio captured (enable Accessibility & Mic permission)',
+                                    : widget.event.audioPath.contains('boost_call_')
+                                        ? 'Cube ACR Raw + 3.5x Boost Recording ready (.wav)'
+                                        : 'Mic + Speakerphone Recording ready (.m4a)')
+                                : 'No audio captured (try Cloud Call or switch Mic Mode)',
                             style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
                           ),
                         ],

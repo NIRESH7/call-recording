@@ -1,15 +1,24 @@
 import csv
 import io
+import os
+import re
+import uuid
 from datetime import datetime
 from typing import List, Optional
+from urllib.parse import urlencode
 
+import httpx
 import openpyxl
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+
+load_dotenv()
 
 from auth import create_access_token, get_current_user, hash_password, require_admin, verify_password
 from database import Base, SessionLocal, engine, get_db
@@ -103,6 +112,38 @@ class UpdateCallRequest(BaseModel):
     notes: Optional[str] = None
     remarks: Optional[str] = None
     lead_status_after: Optional[str] = None
+
+
+class CloudDialRequest(BaseModel):
+    lead_id: int
+    sales_phone: Optional[str] = None
+
+
+def normalize_e164(phone: str, default_country: str = "+91") -> str:
+    cleaned = re.sub(r"[^\d+]", "", (phone or "").strip())
+    if not cleaned:
+        return ""
+    if cleaned.startswith("+"):
+        return cleaned
+    if len(cleaned) == 10:
+        return f"{default_country}{cleaned}"
+    if len(cleaned) == 12 and cleaned.startswith("91"):
+        return f"+{cleaned}"
+    return f"+{cleaned}"
+
+
+def get_twilio_config() -> dict:
+    sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+    token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    from_num = os.getenv("TWILIO_FROM_NUMBER", "").strip()
+    public_url = os.getenv("PUBLIC_BASE_URL", "http://3.109.200.133:8000").strip().rstrip("/")
+    return {
+        "configured": bool(sid and token and from_num),
+        "account_sid": sid,
+        "auth_token": token,
+        "from_number": from_num,
+        "public_base_url": public_url,
+    }
 
 
 def serialize_lead(lead: Lead, db: Session):
@@ -554,3 +595,136 @@ def update_call_log(
     db.commit()
     db.refresh(call)
     return serialize_call(call)
+
+
+# ---------------- Cloud Click-to-Call (Twilio HD 2-Way Recording) ----------------
+@app.get("/api/calls/cloud/status")
+def cloud_call_status(_: User = Depends(get_current_user)):
+    cfg = get_twilio_config()
+    return {
+        "configured": cfg["configured"],
+        "provider": "twilio",
+        "from_number": cfg["from_number"] if cfg["configured"] else "",
+    }
+
+
+@app.post("/api/calls/cloud/dial")
+async def cloud_dial_lead(
+    body: CloudDialRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = get_twilio_config()
+    if not cfg["configured"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Twilio Cloud Calling is not configured on the server yet. Falling back to Free SIM Call.",
+        )
+
+    lead = db.query(Lead).filter(Lead.id == body.lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    sales_phone = normalize_e164(body.sales_phone or user.phone or "")
+    client_phone = normalize_e164(lead.phone or "")
+    if not sales_phone or not client_phone:
+        raise HTTPException(status_code=400, detail="Valid salesperson and client phone numbers are required")
+
+    call_log = CallLog(
+        lead_id=lead.id,
+        sales_user_id=user.id,
+        phone_number=lead.phone.strip(),
+        duration_seconds=0,
+        notes="Cloud Call (Twilio HD 2-Way)",
+        remarks="",
+        lead_status_after="In Progress",
+    )
+    db.add(call_log)
+    db.commit()
+    db.refresh(call_log)
+
+    public_base = cfg["public_base_url"] or str(request.base_url).rstrip("/")
+    twiml_qs = urlencode({"call_id": call_log.id, "client_phone": client_phone})
+    twiml_url = f"{public_base}/api/calls/cloud/twiml?{twiml_qs}"
+
+    twilio_endpoint = f"https://api.twilio.com/2010-04-01/Accounts/{cfg['account_sid']}/Calls.json"
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            twilio_endpoint,
+            auth=(cfg["account_sid"], cfg["auth_token"]),
+            data={
+                "To": sales_phone,
+                "From": cfg["from_number"],
+                "Url": twiml_url,
+                "Method": "POST",
+            },
+        )
+
+    if resp.status_code >= 300:
+        raise HTTPException(status_code=502, detail=f"Twilio error: {resp.text[:250]}")
+
+    tw_data = resp.json()
+    return {
+        "call_id": call_log.id,
+        "twilio_call_sid": tw_data.get("sid", ""),
+        "sales_phone": sales_phone,
+        "client_phone": client_phone,
+        "message": "Ringing your phone now. Answer to connect with the client in HD 2-way recording.",
+    }
+
+
+@app.api_route("/api/calls/cloud/twiml", methods=["GET", "POST"])
+async def cloud_call_twiml(call_id: int, client_phone: str):
+    cfg = get_twilio_config()
+    callback_url = f"{cfg['public_base_url']}/api/calls/cloud/recording-callback?call_id={call_id}"
+    safe_client = client_phone.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    safe_from = cfg["from_number"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    safe_cb = callback_url.replace("&", "&amp;")
+
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<Response>"
+        f'<Dial callerId="{safe_from}" record="record-from-answer-dual" '
+        f'recordingStatusCallback="{safe_cb}" recordingStatusCallbackMethod="POST">'
+        f"<Number>{safe_client}</Number>"
+        "</Dial>"
+        "</Response>"
+    )
+    return Response(content=xml, media_type="application/xml")
+
+
+@app.post("/api/calls/cloud/recording-callback")
+async def cloud_recording_callback(
+    request: Request,
+    call_id: int,
+    db: Session = Depends(get_db),
+):
+    form = await request.form()
+    recording_url = str(form.get("RecordingUrl", "")).strip()
+    recording_duration = int(str(form.get("RecordingDuration", "0") or "0"))
+
+    call = db.query(CallLog).filter(CallLog.id == call_id).first()
+    if not call or not recording_url:
+        return {"status": "ignored"}
+
+    cfg = get_twilio_config()
+    mp3_url = recording_url if recording_url.endswith(".mp3") else f"{recording_url}.mp3"
+    filename = f"cloud_call_{call_id}_{uuid.uuid4().hex[:8]}.mp3"
+    dest = UPLOAD_DIR / filename
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            r = await client.get(mp3_url, auth=(cfg["account_sid"], cfg["auth_token"]))
+            if r.status_code == 200 and len(r.content) > 512:
+                dest.write_bytes(r.content)
+                call.audio_filename = filename
+                call.audio_url = f"{cfg['public_base_url']}/recordings/{filename}"
+                if recording_duration > 0:
+                    call.duration_seconds = recording_duration
+                db.commit()
+                return {"status": "saved", "audio_url": call.audio_url}
+    except Exception:
+        pass
+
+    return {"status": "download_failed"}

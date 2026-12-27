@@ -9,8 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -20,6 +24,10 @@ import android.provider.MediaStore
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 class CallRecordingService : Service() {
     companion object {
@@ -28,16 +36,34 @@ class CallRecordingService : Service() {
         const val EXTRA_LEAD_ID = "leadId"
         const val EXTRA_LEAD_NAME = "leadName"
         const val EXTRA_PHONE = "phone"
+        const val EXTRA_AUDIO_MODE = "audioMode"
         const val EXTRA_AUDIO_PATH = "audioPath"
         const val EXTRA_DURATION = "durationSeconds"
         const val ACTION_CALL_FINISHED = "com.niresh.sales_crm_mobile.CALL_FINISHED"
+
+        // Audio modes:
+        // "raw_boost"  -> Cube ACR style: AudioRecord + UNPROCESSED/CAMCORDER + AEC OFF + 3.5x Gain Boost (.wav)
+        // "voice_rec"  -> MediaRecorder VOICE_RECOGNITION (.m4a) — proven on Vivo/iQOO/Android Go
+        // "camcorder"  -> MediaRecorder CAMCORDER (.m4a) — skips voice-call AEC on many Redmi/Samsung devices
+        // "mic"        -> MediaRecorder MIC (.m4a)
+        const val MODE_RAW_BOOST = "raw_boost"
+        const val MODE_VOICE_REC = "voice_rec"
+        const val MODE_CAMCORDER = "camcorder"
+        const val MODE_MIC = "mic"
     }
 
     private var recorder: MediaRecorder? = null
+    private var audioRecord: AudioRecord? = null
+    private var aecEffect: AcousticEchoCanceler? = null
+    private var nsEffect: NoiseSuppressor? = null
+    @Volatile private var pcmRecordingActive: Boolean = false
+    private var pcmThread: Thread? = null
+
     private var outputFile: File? = null
     private var leadId: Int = 0
     private var leadName: String = ""
     private var phone: String = ""
+    private var audioMode: String = MODE_RAW_BOOST
     private var startTimeMs: Long = 0L
     private var sawOffHook: Boolean = false
     private var recordingStarted: Boolean = false
@@ -52,7 +78,6 @@ class CallRecordingService : Service() {
             val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val mode = audio?.mode ?: AudioManager.MODE_NORMAL
             if (sawOffHook && (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION)) {
-                // Auto-enable Speakerphone & clear volume (re-applied after dialer routing settles)
                 enableSpeakerphoneForCall(audio)
                 mainHandler.postDelayed({ if (!finished) enableSpeakerphoneForCall(audio) }, 700)
                 mainHandler.postDelayed({ if (!finished) enableSpeakerphoneForCall(audio) }, 1600)
@@ -128,6 +153,7 @@ class CallRecordingService : Service() {
         leadId = intent?.getIntExtra(EXTRA_LEAD_ID, 0) ?: 0
         leadName = intent?.getStringExtra(EXTRA_LEAD_NAME) ?: ""
         phone = intent?.getStringExtra(EXTRA_PHONE) ?: ""
+        audioMode = intent?.getStringExtra(EXTRA_AUDIO_MODE) ?: MODE_RAW_BOOST
         sawOffHook = false
         recordingStarted = false
         finished = false
@@ -160,16 +186,41 @@ class CallRecordingService : Service() {
         if (recordingStarted || finished) return
         val dir = File(filesDir, "call_recordings")
         if (!dir.exists()) dir.mkdirs()
-        val file = File(dir, "call_${leadId}_${System.currentTimeMillis()}.m4a")
-        outputFile = file
+
+        // Cube ACR style low-level AudioRecord + Echo Canceler OFF + 3.5x Gain Boost
+        if (audioMode == MODE_RAW_BOOST) {
+            val wavFile = File(dir, "boost_call_${leadId}_${System.currentTimeMillis()}.wav")
+            if (startBoostedAudioRecord(wavFile)) {
+                outputFile = wavFile
+                recordingStarted = true
+                startTimeMs = System.currentTimeMillis()
+                return
+            }
+        }
+
+        // MediaRecorder modes (or fallback if AudioRecord init failed)
+        val m4aFile = File(dir, "call_${leadId}_${System.currentTimeMillis()}.m4a")
+        outputFile = m4aFile
 
         val recorderCtx: Context = SalesCallAccessibilityService.instance ?: this
-
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            MediaRecorder.AudioSource.MIC
-        )
+        val sources = when (audioMode) {
+            MODE_CAMCORDER -> intArrayOf(
+                MediaRecorder.AudioSource.CAMCORDER,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+            MODE_MIC -> intArrayOf(
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.CAMCORDER
+            )
+            else -> intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.CAMCORDER,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC
+            )
+        }
 
         for (src in sources) {
             try {
@@ -184,7 +235,7 @@ class CallRecordingService : Service() {
                 mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 mr.setAudioEncodingBitRate(96000)
                 mr.setAudioSamplingRate(44100)
-                mr.setOutputFile(file.absolutePath)
+                mr.setOutputFile(m4aFile.absolutePath)
                 mr.prepare()
                 mr.start()
                 recorder = mr
@@ -197,7 +248,202 @@ class CallRecordingService : Service() {
         }
     }
 
+    /**
+     * Cube ACR style low-level AudioRecord engine:
+     * 1) Uses UNPROCESSED / CAMCORDER / VOICE_RECOGNITION via Accessibility context
+     * 2) Explicitly disables AcousticEchoCanceler & NoiseSuppressor so speaker voice isn't erased
+     * 3) Applies 3.5x soft-clipped PCM gain boost to amplify quiet far-end audio
+     */
+    private fun startBoostedAudioRecord(targetWav: File): Boolean {
+        val sampleRate = 16000
+        val channelConfig = AudioFormat.CHANNEL_IN_MONO
+        val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+        val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+        if (minBuf <= 0) return false
+        val bufferSize = (minBuf * 4).coerceAtLeast(8192)
+
+        val recorderCtx: Context = SalesCallAccessibilityService.instance ?: this
+        val candidateSources = mutableListOf<Int>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            candidateSources.add(MediaRecorder.AudioSource.UNPROCESSED)
+        }
+        candidateSources.add(MediaRecorder.AudioSource.CAMCORDER)
+        candidateSources.add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        candidateSources.add(MediaRecorder.AudioSource.MIC)
+
+        var chosenRecord: AudioRecord? = null
+        for (src in candidateSources) {
+            try {
+                val ar = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    AudioRecord.Builder()
+                        .setContext(recorderCtx)
+                        .setAudioSource(src)
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(audioFormat)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(channelConfig)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(bufferSize)
+                        .build()
+                } else {
+                    AudioRecord(src, sampleRate, channelConfig, audioFormat, bufferSize)
+                }
+                if (ar.state == AudioRecord.STATE_INITIALIZED) {
+                    chosenRecord = ar
+                    break
+                } else {
+                    ar.release()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val ar = chosenRecord ?: return false
+        audioRecord = ar
+
+        // Explicitly disable Acoustic Echo Cancellation & Noise Suppression when available
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                aecEffect = AcousticEchoCanceler.create(ar.audioSessionId)?.apply { enabled = false }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                nsEffect = NoiseSuppressor.create(ar.audioSessionId)?.apply { enabled = false }
+            }
+        } catch (_: Exception) {
+        }
+
+        return try {
+            ar.startRecording()
+            pcmRecordingActive = true
+            pcmThread = thread(start = true, name = "SalesCrmBoostRecorder") {
+                writeBoostedWav(ar, targetWav, sampleRate, bufferSize)
+            }
+            true
+        } catch (_: Exception) {
+            stopBoostedAudioRecord()
+            false
+        }
+    }
+
+    private fun writeBoostedWav(ar: AudioRecord, wavFile: File, sampleRate: Int, bufferSize: Int) {
+        val shortBuf = ShortArray(bufferSize / 2)
+        val byteBuf = ByteArray(bufferSize)
+        var totalDataBytes = 0L
+        val gain = 3.5f
+
+        try {
+            FileOutputStream(wavFile).use { fos ->
+                // Write placeholder 44-byte WAV header
+                fos.write(ByteArray(44))
+
+                while (pcmRecordingActive) {
+                    val read = ar.read(shortBuf, 0, shortBuf.size)
+                    if (read > 0) {
+                        var bi = 0
+                        for (i in 0 until read) {
+                            // Soft-clipped gain boost: amplifies quiet far-end audio cleanly
+                            val scaled = shortBuf[i] * gain
+                            val clamped = when {
+                                scaled > 32000f -> 32000
+                                scaled < -32000f -> -32000
+                                else -> scaled.roundToInt()
+                            }
+                            byteBuf[bi++] = (clamped and 0xFF).toByte()
+                            byteBuf[bi++] = ((clamped shr 8) and 0xFF).toByte()
+                        }
+                        fos.write(byteBuf, 0, bi)
+                        totalDataBytes += bi
+                    }
+                }
+            }
+
+            // Patch WAV header with final PCM size
+            if (wavFile.exists() && totalDataBytes > 0) {
+                patchWavHeader(wavFile, totalDataBytes, sampleRate, 1, 16)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun patchWavHeader(
+        file: File,
+        pcmDataSize: Long,
+        sampleRate: Int,
+        channels: Int,
+        bitsPerSample: Int
+    ) {
+        val totalChunkSize = pcmDataSize + 36
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val blockAlign = channels * bitsPerSample / 8
+        val header = ByteArray(44)
+
+        header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte(); header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
+        writeIntLE(header, 4, totalChunkSize.toInt())
+        header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte(); header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
+        header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte(); header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
+        writeIntLE(header, 16, 16)
+        writeShortLE(header, 20, 1) // PCM
+        writeShortLE(header, 22, channels)
+        writeIntLE(header, 24, sampleRate)
+        writeIntLE(header, 28, byteRate)
+        writeShortLE(header, 32, blockAlign)
+        writeShortLE(header, 34, bitsPerSample)
+        header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte(); header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
+        writeIntLE(header, 40, pcmDataSize.toInt())
+
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(0)
+            raf.write(header)
+        }
+    }
+
+    private fun writeIntLE(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value shr 8) and 0xFF).toByte()
+        buf[offset + 2] = ((value shr 16) and 0xFF).toByte()
+        buf[offset + 3] = ((value shr 24) and 0xFF).toByte()
+    }
+
+    private fun writeShortLE(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value shr 8) and 0xFF).toByte()
+    }
+
+    private fun stopBoostedAudioRecord() {
+        pcmRecordingActive = false
+        try {
+            audioRecord?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            pcmThread?.join(600)
+        } catch (_: Exception) {
+        }
+        pcmThread = null
+        try {
+            aecEffect?.release()
+        } catch (_: Exception) {
+        }
+        aecEffect = null
+        try {
+            nsEffect?.release()
+        } catch (_: Exception) {
+        }
+        nsEffect = null
+        try {
+            audioRecord?.release()
+        } catch (_: Exception) {
+        }
+        audioRecord = null
+    }
+
     private fun stopRecordingAudio() {
+        stopBoostedAudioRecord()
         try {
             recorder?.stop()
         } catch (_: Exception) {
@@ -223,11 +469,11 @@ class CallRecordingService : Service() {
         } catch (_: Exception) {
         }
 
-        val fallbackPath = outputFile?.takeIf { it.exists() && it.length() > 0 }?.absolutePath ?: ""
+        val fallbackPath = outputFile?.takeIf { it.exists() && it.length() > 44 }?.absolutePath ?: ""
         val callStartWindow = startTimeMs - 15_000L
 
         // Wait 1.8s so any System Dialer finishes writing its 2-way recording file,
-        // then check universal MediaStore.Audio + recursive OEM folders before falling back to mic recording.
+        // then check universal MediaStore.Audio + recursive OEM folders before falling back to our boosted recording.
         mainHandler.postDelayed({
             val oemPath = findViaMediaStore(callStartWindow)
                 .ifEmpty { findAndCopyLatestOemRecording(callStartWindow) }
@@ -255,10 +501,6 @@ class CallRecordingService : Service() {
         }, 1800)
     }
 
-    /**
-     * Universal brand-agnostic MediaStore.Audio lookup: finds the newest audio file saved
-     * anywhere on external storage during this call (works across Samsung, Xiaomi, Vivo, Oppo, OnePlus, etc.).
-     */
     private fun findViaMediaStore(sinceMs: Long): String {
         val sinceSec = sinceMs / 1000L
         val projection = arrayOf(
@@ -301,9 +543,6 @@ class CallRecordingService : Service() {
         return ""
     }
 
-    /**
-     * Recursive fallback scan (depth 4) in case MediaStore hasn't indexed a brand-new recording yet.
-     */
     private fun findAndCopyLatestOemRecording(sinceMs: Long): String {
         val extRoot = Environment.getExternalStorageDirectory() ?: return ""
         val candidateRoots = listOf(

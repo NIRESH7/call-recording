@@ -206,4 +206,32 @@ class ApiService {
     );
     return _handleResponse(res) as Map<String, dynamic>;
   }
+
+  // ---------- CLOUD CALLING (TWILIO HD 2-WAY) ----------
+  Future<Map<String, dynamic>> getCloudCallStatus() async {
+    try {
+      final res = await http.get(
+        Uri.parse('$baseUrl/api/calls/cloud/status'),
+        headers: _headers,
+      );
+      return _handleResponse(res) as Map<String, dynamic>;
+    } catch (_) {
+      return {'configured': false, 'provider': 'twilio'};
+    }
+  }
+
+  Future<Map<String, dynamic>> startCloudCall({
+    required int leadId,
+    String? salesPhone,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/calls/cloud/dial'),
+      headers: _headers,
+      body: jsonEncode({
+        'lead_id': leadId,
+        if (salesPhone != null && salesPhone.trim().isNotEmpty) 'sales_phone': salesPhone.trim(),
+      }),
+    );
+    return _handleResponse(res) as Map<String, dynamic>;
+  }
 }

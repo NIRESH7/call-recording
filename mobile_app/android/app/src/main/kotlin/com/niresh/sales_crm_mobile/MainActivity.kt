@@ -23,12 +23,14 @@ class MainActivity : FlutterActivity() {
                     val leadId = call.argument<Int>("leadId") ?: 0
                     val leadName = call.argument<String>("leadName") ?: ""
                     val phone = call.argument<String>("phone") ?: ""
+                    val audioMode = call.argument<String>("audioMode") ?: CallRecordingService.MODE_RAW_BOOST
 
                     // 1. Start foreground call-recording & call-state watcher service
                     val svcIntent = Intent(this, CallRecordingService::class.java).apply {
                         putExtra(CallRecordingService.EXTRA_LEAD_ID, leadId)
                         putExtra(CallRecordingService.EXTRA_LEAD_NAME, leadName)
                         putExtra(CallRecordingService.EXTRA_PHONE, phone)
+                        putExtra(CallRecordingService.EXTRA_AUDIO_MODE, audioMode)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(svcIntent)
