@@ -83,6 +83,8 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
       Permission.phone,
       Permission.microphone,
       Permission.notification,
+      Permission.storage,
+      Permission.audio,
     ].request();
 
     if (!perms[Permission.phone]!.isGranted || !perms[Permission.microphone]!.isGranted) {
