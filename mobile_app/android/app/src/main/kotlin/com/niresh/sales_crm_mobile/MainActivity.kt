@@ -122,13 +122,17 @@ class MainActivity : FlutterActivity() {
 
                 "getWirelessAdbStatus" -> {
                     val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    val mgr = LocalAdbManager.getInstance(this)
-                    val paired = supported && mgr.isPaired()
+                    val paired = supported && getSharedPreferences("sales_crm_adb", MODE_PRIVATE)
+                        .getBoolean("paired", false)
                     if (!paired) {
                         result.success(mapOf("supported" to supported, "paired" to false, "connected" to false))
                     } else {
                         thread(start = true) {
-                            val connected = mgr.tryAutoConnect()
+                            val connected = try {
+                                LocalAdbManager.getInstance(this).tryAutoConnect()
+                            } catch (_: Exception) {
+                                false
+                            }
                             Handler(Looper.getMainLooper()).post {
                                 result.success(mapOf("supported" to supported, "paired" to true, "connected" to connected))
                             }
@@ -140,7 +144,11 @@ class MainActivity : FlutterActivity() {
                     val port = call.argument<Int>("port") ?: 0
                     val code = call.argument<String>("code") ?: ""
                     thread(start = true) {
-                        val (ok, msg) = LocalAdbManager.getInstance(this).pairAndConnect(port, code)
+                        val (ok, msg) = try {
+                            LocalAdbManager.getInstance(this).pairAndConnect(port, code)
+                        } catch (e: Exception) {
+                            Pair(false, "Init error: ${e.message ?: e.javaClass.simpleName}")
+                        }
                         Handler(Looper.getMainLooper()).post {
                             result.success(mapOf("success" to ok, "message" to msg))
                         }

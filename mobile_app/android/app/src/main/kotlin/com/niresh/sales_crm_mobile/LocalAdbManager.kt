@@ -5,7 +5,6 @@ import android.os.Build
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbStream
 import org.bouncycastle.asn1.x500.X500Name
-import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.File
@@ -81,7 +80,9 @@ class LocalAdbManager private constructor(private val appContext: Context) : Abs
             kp.public
         )
         val signer = JcaContentSignerBuilder("SHA256WithRSAEncryption").build(kp.private)
-        val generatedCert = JcaX509CertificateConverter().getCertificate(builder.build(signer))
+        val holder = builder.build(signer)
+        val cf = CertificateFactory.getInstance("X.509")
+        val generatedCert = holder.encoded.inputStream().use { cf.generateCertificate(it) }
 
         keyFile.writeBytes(kp.private.encoded)
         certFile.writeBytes(generatedCert.encoded)
