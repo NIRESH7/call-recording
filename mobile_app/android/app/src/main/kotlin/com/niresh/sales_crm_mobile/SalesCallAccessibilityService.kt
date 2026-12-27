@@ -20,10 +20,18 @@ class SalesCallAccessibilityService : AccessibilityService() {
         var autoRecordTappedForCall: Boolean = false
 
         @Volatile
+        var moreMenuTappedForCall: Boolean = false
+
+        @Volatile
+        var callStartMs: Long = 0L
+
+        @Volatile
         var lastTapTimeMs: Long = 0L
 
         fun resetForNewCall() {
             autoRecordTappedForCall = false
+            moreMenuTappedForCall = false
+            callStartMs = System.currentTimeMillis()
             lastTapTimeMs = 0L
         }
     }
@@ -76,7 +84,7 @@ class SalesCallAccessibilityService : AccessibilityService() {
             return true
         }
 
-        // 2) Otherwise look for an enabled, un-selected "Record" button on the system dialer
+        // 2) Look for an enabled, un-selected "Record" button on the system dialer
         for (root in roots) {
             if (root.packageName?.toString() == packageName) continue
             if (findAndClickRecordButton(root)) {
@@ -84,6 +92,35 @@ class SalesCallAccessibilityService : AccessibilityService() {
                 lastTapTimeMs = System.currentTimeMillis()
                 return true
             }
+        }
+
+        // 3) If Record is hidden inside a "More" menu, tap "More" once after 3.5 seconds
+        if (!moreMenuTappedForCall && System.currentTimeMillis() - callStartMs >= 3500L) {
+            for (root in roots) {
+                if (root.packageName?.toString() == packageName) continue
+                if (findAndClickMoreButton(root)) {
+                    moreMenuTappedForCall = true
+                    return false
+                }
+            }
+        }
+        return false
+    }
+
+    private fun findAndClickMoreButton(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+        val txt = (node.text?.toString() ?: "").trim().lowercase()
+        val desc = (node.contentDescription?.toString() ?: "").trim().lowercase()
+        val combined = "$txt $desc".trim()
+
+        if ((combined == "more" || combined == "more options") && node.isEnabled) {
+            val target = findClickableAncestor(node)
+            if (target != null && target.isEnabled) {
+                return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+        }
+        for (i in 0 until node.childCount) {
+            if (findAndClickMoreButton(node.getChild(i))) return true
         }
         return false
     }

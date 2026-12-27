@@ -574,9 +574,11 @@ class CallRecordingService : Service() {
         val extRoot = Environment.getExternalStorageDirectory() ?: return ""
         val candidateRoots = listOf(
             "Recordings",
+            "Recordings/Call Recordings",
+            "Music/Recordings",
+            "Music/Recordings/Call Recordings",
             "Record",
             "MIUI/sound_recorder",
-            "Music/Recordings",
             "Call",
             "Sounds",
             "SoundRecorder"

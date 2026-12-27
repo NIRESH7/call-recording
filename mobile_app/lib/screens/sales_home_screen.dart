@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_service.dart';
 import '../services/call_bridge.dart';
 import '../widgets/call_audio_card.dart';
@@ -21,29 +20,14 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
   bool _accessibilityOn = false;
   bool _overlayOn = false;
   bool _storageOn = false;
-
-  // Dual-Mode Calling: 'sim' (Free Cube ACR Engine) or 'cloud' (Twilio HD 2-Way)
-  String _callEngine = 'sim';
-  String _audioMode = 'raw_boost';
-  bool _cloudConfigured = false;
-  String _salesPhone = '';
-
   List<dynamic> _leads = [];
   List<dynamic> _calls = [];
 
   StreamSubscription<CompletedCallEvent>? _callSub;
 
-  static const _audioModeLabels = <String, String>{
-    'raw_boost': 'Raw Mic + 3.5x Boost (Cube ACR)',
-    'voice_rec': 'Voice Recognition (Vivo / iQOO)',
-    'camcorder': 'Camcorder Mic (Skip AEC)',
-    'mic': 'Standard Mic',
-  };
-
   @override
   void initState() {
     super.initState();
-    _loadPrefs();
     _loadAll();
     _checkNativeSetup();
     _callSub = CallBridge.instance.onCallEnded.listen((event) async {
@@ -62,40 +46,15 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
     super.dispose();
   }
 
-  Future<void> _loadPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final userPhone = (ApiService.instance.currentUser?['phone'] as String?) ?? '';
-    if (!mounted) return;
-    setState(() {
-      _callEngine = prefs.getString('call_engine') ?? 'sim';
-      _audioMode = prefs.getString('audio_mode') ?? 'raw_boost';
-      _salesPhone = prefs.getString('sales_cloud_phone') ?? userPhone;
-    });
-  }
-
-  Future<void> _setCallEngine(String engine) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('call_engine', engine);
-    if (mounted) setState(() => _callEngine = engine);
-  }
-
-  Future<void> _setAudioMode(String mode) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('audio_mode', mode);
-    if (mounted) setState(() => _audioMode = mode);
-  }
-
   Future<void> _checkNativeSetup() async {
     final acc = await CallBridge.instance.isAccessibilityEnabled();
     final ov = await CallBridge.instance.hasOverlayPermission();
     final st = await CallBridge.instance.hasStoragePermission();
-    final cloud = await ApiService.instance.getCloudCallStatus();
     if (mounted) {
       setState(() {
         _accessibilityOn = acc;
         _overlayOn = ov;
         _storageOn = st;
-        _cloudConfigured = cloud['configured'] == true;
       });
     }
   }
@@ -119,7 +78,7 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
     }
   }
 
-  Future<void> _startFreeSimCall(Map<String, dynamic> lead) async {
+  Future<void> _callLead(Map<String, dynamic> lead) async {
     final perms = await [
       Permission.phone,
       Permission.microphone,
@@ -134,91 +93,14 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
       return;
     }
 
+    // Automatically uses:
+    // 1) Native System Dialer Auto-Tap Record + 2-Way OEM Folder Sync (Vivo/iQOO/Samsung/Redmi/ODialer)
+    // 2) Automatic VOICE_RECOGNITION + 3.5x Boost backup on phones without built-in Call Record
     await CallBridge.instance.startDirectCallAndRecord(
       leadId: lead['id'] as int,
       leadName: (lead['name'] as String?) ?? '',
       phone: (lead['phone'] as String?) ?? '',
-      audioMode: _audioMode,
-    );
-  }
-
-  Future<void> _callLead(Map<String, dynamic> lead) async {
-    // Cloud HD (Twilio) mode with automatic fallback to Free SIM (Cube ACR)
-    if (_callEngine == 'cloud') {
-      if (!_cloudConfigured) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Twilio keys not added on AWS yet — auto-falling back to Free SIM (Cube ACR)!'),
-            ),
-          );
-        }
-        await _startFreeSimCall(lead);
-        return;
-      }
-
-      if (_salesPhone.trim().isEmpty) {
-        await _editSalesPhoneDialog();
-        if (_salesPhone.trim().isEmpty) return;
-      }
-
-      try {
-        final res = await ApiService.instance.startCloudCall(
-          leadId: lead['id'] as int,
-          salesPhone: _salesPhone,
-        );
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res['message']?.toString() ?? 'Cloud Call initiated! Answer your phone now.'),
-            backgroundColor: Colors.green.shade700,
-            duration: const Duration(seconds: 5),
-          ),
-        );
-        _loadAll();
-        return;
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Cloud Call failed ($e) — auto-falling back to Free SIM!')),
-          );
-        }
-        await _startFreeSimCall(lead);
-        return;
-      }
-    }
-
-    // Default: Free SIM Call (Cube ACR Engine + Built-in Dialer Auto-Sync)
-    await _startFreeSimCall(lead);
-  }
-
-  Future<void> _editSalesPhoneDialog() async {
-    final ctrl = TextEditingController(text: _salesPhone);
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Your Mobile Number (Cloud Call)'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(
-            labelText: 'Salesperson Phone (e.g. 9876543210)',
-            hintText: 'Twilio rings this number first',
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setString('sales_cloud_phone', ctrl.text.trim());
-              if (mounted) setState(() => _salesPhone = ctrl.text.trim());
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+      audioMode: 'raw_boost',
     );
   }
 
@@ -314,99 +196,29 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
     );
   }
 
-  Widget _buildEngineSelectorCard() {
-    return Card(
-      color: const Color(0xFFEFF6FF),
-      margin: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.mic_rounded, size: 18, color: Color(0xFF1E3A8A)),
-                const SizedBox(width: 6),
-                const Text('Call Recording Engine', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                const Spacer(),
-                if (_callEngine == 'cloud')
-                  TextButton.icon(
-                    onPressed: _editSalesPhoneDialog,
-                    icon: const Icon(Icons.phone_android, size: 15),
-                    label: Text(_salesPhone.isEmpty ? 'Set My No.' : _salesPhone, style: const TextStyle(fontSize: 11)),
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'sim', label: Text('Free SIM (Cube ACR)', style: TextStyle(fontSize: 12))),
-                ButtonSegment(value: 'cloud', label: Text('Cloud HD (Twilio)', style: TextStyle(fontSize: 12))),
-              ],
-              selected: {_callEngine},
-              onSelectionChanged: (set) => _setCallEngine(set.first),
-              style: ButtonStyle(visualDensity: VisualDensity.compact),
-            ),
-            if (_callEngine == 'sim') ...[
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                value: _audioModeLabels.containsKey(_audioMode) ? _audioMode : 'raw_boost',
-                isDense: true,
-                decoration: const InputDecoration(
-                  labelText: 'Mic Mode (1-Tap Switch)',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                ),
-                items: _audioModeLabels.entries
-                    .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 12))))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) _setAudioMode(v);
-                },
-              ),
-            ] else ...[
-              const SizedBox(height: 6),
-              Text(
-                _cloudConfigured
-                    ? 'Twilio HD 2-Way Ready — works on 100% of phones (Pixel, Redmi, Samsung, iPhone).'
-                    : 'Twilio keys not set on AWS yet — will auto-fallback to Free SIM (Cube ACR).',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: _cloudConfigured ? Colors.green.shade800 : Colors.orange.shade900,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildMyLeadsTab() {
     return Column(
       children: [
-        _buildEngineSelectorCard(),
-        if (_callEngine == 'sim' && (!_accessibilityOn || !_overlayOn || !_storageOn))
+        if (!_accessibilityOn || !_overlayOn || !_storageOn)
           Card(
             color: const Color(0xFFFFFBEB),
-            margin: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+            margin: const EdgeInsets.all(10),
             child: Padding(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('One-Time Android Setup (2-Way Call Recording & Auto-Return)',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  const SizedBox(height: 4),
+                  const Text('One-Time Android Setup (Auto 2-Way Call Recording & Auto-Return)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 6),
                   Wrap(
-                    spacing: 6,
+                    spacing: 8,
                     runSpacing: 4,
                     children: [
                       if (!_accessibilityOn)
                         ActionChip(
-                          avatar: const Icon(Icons.accessibility_new, size: 15),
-                          label: const Text('Enable Accessibility', style: TextStyle(fontSize: 11)),
+                          avatar: const Icon(Icons.accessibility_new, size: 16),
+                          label: const Text('Enable Call Recorder Accessibility'),
                           onPressed: () async {
                             await CallBridge.instance.openAccessibilitySettings();
                             await Future.delayed(const Duration(seconds: 1));
@@ -415,8 +227,8 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
                         ),
                       if (!_overlayOn)
                         ActionChip(
-                          avatar: const Icon(Icons.layers, size: 15),
-                          label: const Text('Allow Overlay', style: TextStyle(fontSize: 11)),
+                          avatar: const Icon(Icons.layers, size: 16),
+                          label: const Text('Allow Auto-Return Overlay'),
                           onPressed: () async {
                             await CallBridge.instance.requestOverlayPermission();
                             await Future.delayed(const Duration(seconds: 1));
@@ -425,8 +237,8 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
                         ),
                       if (!_storageOn)
                         ActionChip(
-                          avatar: const Icon(Icons.folder_open, size: 15),
-                          label: const Text('2-Way Folder Sync', style: TextStyle(fontSize: 11)),
+                          avatar: const Icon(Icons.folder_open, size: 16),
+                          label: const Text('Allow 2-Way Call Folder Sync'),
                           onPressed: () async {
                             await CallBridge.instance.requestStoragePermission();
                             await Future.delayed(const Duration(seconds: 1));
@@ -474,13 +286,9 @@ class _SalesHomeScreenState extends State<SalesHomeScreen> {
                               ),
                               FilledButton.icon(
                                 onPressed: () => _callLead(l),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: _callEngine == 'cloud' && _cloudConfigured
-                                      ? const Color(0xFF1E3A8A)
-                                      : Colors.green.shade700,
-                                ),
-                                icon: Icon(_callEngine == 'cloud' && _cloudConfigured ? Icons.cloud_outlined : Icons.call, size: 18),
-                                label: Text(_callEngine == 'cloud' && _cloudConfigured ? 'Cloud Call' : 'Call Now'),
+                                style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                                icon: const Icon(Icons.call, size: 18),
+                                label: const Text('Call Now'),
                               ),
                             ],
                           ),
