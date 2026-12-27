@@ -47,7 +47,9 @@
 
 1. Connect the phone to **Wi-Fi** *(or any Hotspot)*.
 2. In **Sales CRM**, tap **`Call Setup · Configure`** → tap **Enable** next to **`HD 2-Way (Wireless ADB)`** *(leave the bottom sheet open)*.
-3. Put **Sales CRM** and **Settings** in **Split-Screen**.
+3. Keep both **Sales CRM** and **Settings** visible at the same time:
+   - **Option A (Split-Screen):** Open Recent Apps → tap `⋮` above **Sales CRM** → **Split screen** → choose **Settings**.
+   - **Option B (No Split-Screen? Use Floating / Pop-up Window):** Keep **Sales CRM** open in the background, then open **Settings** in **Pop-up View / Floating Window** *(Recent Apps → tap `⋮` or app icon above **Settings** → **Floating window / Pop-up view**)*. *(Important: Do not close or minimize the pairing code dialog before tapping Pair & Activate, otherwise Android generates a new code.)*
 4. In **Settings**:
    - Go to **System / Additional Settings → Developer Options**.
    - Turn **Wireless Debugging** **ON** → tap **Allow**.
