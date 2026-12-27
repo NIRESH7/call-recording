@@ -3,6 +3,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../widgets/call_audio_card.dart';
+import '../widgets/admin_overview.dart';
+import '../widgets/manual_lead_form.dart';
 import 'login_screen.dart';
 
 class AdminHomeScreen extends StatefulWidget {
@@ -15,6 +17,11 @@ class AdminHomeScreen extends StatefulWidget {
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   int _tab = 0;
   bool _loading = true;
+  String _leadQuery = '';
+  String _leadFilter = 'All';
+  String _teamQuery = '';
+  String _callQuery = '';
+  String _callFilter = 'All';
   Map<String, dynamic> _stats = {};
   List<dynamic> _leads = [];
   List<dynamic> _salesTeam = [];
@@ -118,58 +125,28 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('Add Lead Manually'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Lead Name *')),
-                TextField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Contact Phone *'),
-                ),
-                TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
-                TextField(controller: companyCtrl, decoration: const InputDecoration(labelText: 'Company')),
-                TextField(controller: detailsCtrl, decoration: const InputDecoration(labelText: 'Details / Info')),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<int?>(
-                  value: selectedSalesId,
-                  decoration: const InputDecoration(labelText: 'Assign to Sales Member (optional)'),
-                  items: [
-                    const DropdownMenuItem<int?>(value: null, child: Text('Unassigned (Auto-assign later)')),
-                    ..._salesTeam.map(
-                      (s) => DropdownMenuItem<int?>(
-                        value: s['id'] as int,
-                        child: Text('${s['name']} (${s['assigned_leads']} leads)'),
-                      ),
-                    ),
-                  ],
-                  onChanged: (v) => setS(() => selectedSalesId = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty || phoneCtrl.text.trim().isEmpty) return;
-                await ApiService.instance.addLeadManual(
-                  name: nameCtrl.text,
-                  phone: phoneCtrl.text,
-                  email: emailCtrl.text,
-                  company: companyCtrl.text,
-                  details: detailsCtrl.text,
-                  assignedTo: selectedSalesId,
-                );
-                if (ctx.mounted) Navigator.pop(ctx);
-                _loadAll();
-              },
-              child: const Text('Save Lead'),
-            ),
-          ],
+        builder: (ctx, setS) => ManualLeadForm(
+          name: nameCtrl,
+          phone: phoneCtrl,
+          email: emailCtrl,
+          company: companyCtrl,
+          details: detailsCtrl,
+          salesTeam: _salesTeam,
+          selectedSalesId: selectedSalesId,
+          onChanged: (v) => setS(() => selectedSalesId = v),
+          onSave: () async {
+            if (nameCtrl.text.trim().isEmpty || phoneCtrl.text.trim().isEmpty) return;
+            await ApiService.instance.addLeadManual(
+              name: nameCtrl.text,
+              phone: phoneCtrl.text,
+              email: emailCtrl.text,
+              company: companyCtrl.text,
+              details: detailsCtrl.text,
+              assignedTo: selectedSalesId,
+            );
+            if (ctx.mounted) Navigator.pop(ctx);
+            _loadAll();
+          },
         ),
       ),
     );
@@ -217,39 +194,208 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     final emailCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final passCtrl = TextEditingController(text: 'sales123');
+    bool obscure = true;
+    bool saving = false;
 
-    await showDialog(
+    const border = Color(0xFFE2E8F0);
+    const primary = Color(0xFF2B5BB5);
+
+    InputDecoration field(String hint, IconData icon, {Widget? suffix}) {
+      return InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(fontSize: 14, color: AdminOverview.muted),
+        prefixIcon: Icon(icon, size: 19, color: AdminOverview.muted),
+        suffixIcon: suffix,
+        filled: true,
+        fillColor: const Color(0xFFF8FAFC),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: primary, width: 1.5),
+        ),
+      );
+    }
+
+    await showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Sales Team Member'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name *')),
-              TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Email *')),
-              TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Phone')),
-              TextField(controller: passCtrl, decoration: const InputDecoration(labelText: 'Password *')),
-            ],
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Drag Handle
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFCBD5E1),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Header Row
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'New Sales Member',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: AdminOverview.ink,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Create login credentials for a sales rep',
+                            style: TextStyle(fontSize: 12.5, color: AdminOverview.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded, size: 20, color: AdminOverview.muted),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+
+                const Text('Full Name *', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AdminOverview.ink)),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: nameCtrl,
+                  textInputAction: TextInputAction.next,
+                  decoration: field('e.g. Karthik (Sales)', Icons.person_outline_rounded),
+                ),
+                const SizedBox(height: 14),
+
+                const Text('Email Address *', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AdminOverview.ink)),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  decoration: field('e.g. karthik@salescrm.com', Icons.mail_outline_rounded),
+                ),
+                const SizedBox(height: 14),
+
+                const Text('Phone Number', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AdminOverview.ink)),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  decoration: field('10-digit mobile number', Icons.phone_outlined),
+                ),
+                const SizedBox(height: 14),
+
+                const Text('Password *', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AdminOverview.ink)),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: obscure,
+                  textInputAction: TextInputAction.done,
+                  decoration: field(
+                    'Initial password',
+                    Icons.lock_outline_rounded,
+                    suffix: IconButton(
+                      icon: Icon(
+                        obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                        size: 19,
+                        color: AdminOverview.muted,
+                      ),
+                      onPressed: () => setS(() => obscure = !obscure),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: saving ? null : () => Navigator.pop(ctx),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              if (nameCtrl.text.trim().isEmpty || emailCtrl.text.trim().isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Name and Email are required')),
+                                );
+                                return;
+                              }
+                              setS(() => saving = true);
+                              try {
+                                await ApiService.instance.addSalesMember(
+                                  name: nameCtrl.text,
+                                  email: emailCtrl.text,
+                                  phone: phoneCtrl.text,
+                                  password: passCtrl.text,
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                _loadAll();
+                              } catch (e) {
+                                setS(() => saving = false);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Failed: $e')),
+                                  );
+                                }
+                              }
+                            },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: primary,
+                        minimumSize: const Size(124, 42),
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      child: saving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : const Text('Add Member', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              if (nameCtrl.text.trim().isEmpty || emailCtrl.text.trim().isEmpty) return;
-              await ApiService.instance.addSalesMember(
-                name: nameCtrl.text,
-                email: emailCtrl.text,
-                phone: phoneCtrl.text,
-                password: passCtrl.text,
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
-              _loadAll();
-            },
-            child: const Text('Add Member'),
-          ),
-        ],
       ),
     );
   }
@@ -260,8 +406,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       appBar: AppBar(
         title: const Text('Admin Dashboard'),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadAll),
+          IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh), onPressed: _loadAll),
           IconButton(
+            tooltip: 'Sign out',
             icon: const Icon(Icons.logout),
             onPressed: () async {
               await ApiService.instance.logout();
@@ -295,181 +442,548 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     );
   }
 
-  Widget _buildOverviewTab() {
-    Widget kpi(String label, dynamic val, Color color) => Expanded(
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
-                  const SizedBox(height: 6),
-                  Text('${val ?? 0}', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: color)),
-                ],
-              ),
-            ),
-          ),
-        );
+  Widget _buildOverviewTab() => AdminOverview(
+        stats: _stats,
+        salesTeam: _salesTeam,
+        recentCalls: _calls,
+        onRefresh: _loadAll,
+        onAssign: _autoAssign,
+        onUpload: _uploadExcel,
+        onAdd: _showAddLeadDialog,
+      );
 
-    return RefreshIndicator(
-      onRefresh: _loadAll,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+  Widget _buildLeadsTab() {
+    const border = Color(0xFFE2E8F0);
+    const primary = Color(0xFF2B5BB5);
+    const tint = Color(0xFFEFF6FF);
+
+    Color statusColor(String s) {
+      switch (s) {
+        case 'Converted':
+          return const Color(0xFF16A34A);
+        case 'Not Interested':
+          return const Color(0xFFDC2626);
+        case 'Follow-Up':
+        case 'In Progress':
+          return primary;
+        default:
+          return const Color(0xFFD97706);
+      }
+    }
+
+    final filtered = _leads.where((item) {
+      final l = item as Map<String, dynamic>;
+      final name = (l['name'] ?? '').toString().toLowerCase();
+      final phone = (l['phone'] ?? '').toString().toLowerCase();
+      final status = (l['status'] ?? 'New').toString();
+      final unassigned = l['assigned_to'] == null;
+
+      final matchesQuery = _leadQuery.isEmpty ||
+          name.contains(_leadQuery) ||
+          phone.contains(_leadQuery);
+      if (!matchesQuery) return false;
+
+      if (_leadFilter == 'All') return true;
+      if (_leadFilter == 'Unassigned') return unassigned;
+      return status == _leadFilter;
+    }).toList();
+
+    return Container(
+      color: AdminOverview.background,
+      child: Column(
         children: [
-          Row(
-            children: [
-              kpi('Total Leads', _stats['total_leads'], const Color(0xFF1E3A8A)),
-              kpi('Unassigned', _stats['unassigned_leads'], Colors.orange.shade800),
-            ],
-          ),
-          Row(
-            children: [
-              kpi('Converted', _stats['converted_leads'], Colors.green.shade700),
-              kpi('Calls Recorded', _stats['total_calls'], Colors.purple.shade700),
-            ],
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _autoAssign,
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF1E3A8A),
-              padding: const EdgeInsets.symmetric(vertical: 14),
+          // Top Search + Quick Action Icons
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    onChanged: (v) => setState(() => _leadQuery = v.trim().toLowerCase()),
+                    decoration: InputDecoration(
+                      hintText: 'Search leads or phone...',
+                      hintStyle: const TextStyle(fontSize: 13.5, color: AdminOverview.muted),
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AdminOverview.muted),
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: primary, width: 1.4),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: 'Import Excel / CSV',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _uploadExcel,
+                    child: Container(
+                      height: 44,
+                      width: 44,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: border),
+                      ),
+                      child: const Icon(Icons.upload_file_outlined, size: 20, color: primary),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: 'Add Lead',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _showAddLeadDialog,
+                    child: Container(
+                      height: 44,
+                      width: 44,
+                      decoration: BoxDecoration(
+                        color: primary,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.add, size: 22, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            icon: const Icon(Icons.auto_fix_high),
-            label: const Text('Auto-Assign Unassigned Leads (Average Balance)'),
           ),
+
+          // Filter Chips Row
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: ['All', 'Converted', 'Follow-Up', 'Unassigned'].map((f) {
+                final active = _leadFilter == f;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(f),
+                    selected: active,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _leadFilter = f),
+                    labelStyle: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      color: active ? primary : AdminOverview.muted,
+                    ),
+                    selectedColor: tint,
+                    backgroundColor: Colors.white,
+                    side: BorderSide(color: active ? const Color(0xFFBFDBFE) : border),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _uploadExcel,
-                  icon: const Icon(Icons.upload_file),
-                  label: const Text('Upload Excel/CSV'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _showAddLeadDialog,
-                  icon: const Icon(Icons.person_add_alt_1),
-                  label: const Text('Add Lead Manually'),
-                ),
-              ),
-            ],
+
+          // Clean Compact Lead List
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(
+                    child: Text('No matching leads.', style: TextStyle(color: AdminOverview.muted)),
+                  )
+                : RefreshIndicator(
+                    color: primary,
+                    onRefresh: _loadAll,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final l = filtered[i] as Map<String, dynamic>;
+                        final name = (l['name'] ?? '').toString();
+                        final phone = (l['phone'] ?? '').toString();
+                        final status = (l['status'] ?? 'New').toString();
+                        final assignee = l['assigned_to_name']?.toString() ?? 'Unassigned';
+                        final details = (l['details'] ?? '').toString().trim();
+                        final accent = statusColor(status);
+
+                        return Material(
+                          color: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: const BorderSide(color: border),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => _showAssignLeadDialog(l),
+                            child: IntrinsicHeight(
+                              child: Row(
+                                children: [
+                                  Container(width: 4, color: accent),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  name,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AdminOverview.ink,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                status,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: accent,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '$phone  •  $assignee',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              color: AdminOverview.muted,
+                                            ),
+                                          ),
+                                          if (details.isNotEmpty) ...[
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              details,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade500,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 10),
+                                    child: Icon(
+                                      Icons.swap_horiz_rounded,
+                                      size: 20,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildLeadsTab() {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _showAddLeadDialog,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add Lead'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: _uploadExcel,
-                  icon: const Icon(Icons.table_chart),
-                  label: const Text('Bulk Excel'),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _leads.length,
-            itemBuilder: (_, i) {
-              final l = _leads[i] as Map<String, dynamic>;
-              return Card(
-                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                child: ListTile(
-                  title: Text('${l['name']} (${l['status']})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(
-                    '${l['phone']}  •  Assigned: ${l['assigned_to_name'] ?? 'Unassigned'}\n${l['details'] ?? ''}',
-                  ),
-                  isThreeLine: true,
-                  trailing: TextButton(
-                    onPressed: () => _showAssignLeadDialog(l),
-                    child: const Text('Assign'),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildSalesTeamTab() {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: _showAddSalesDialog,
-              icon: const Icon(Icons.person_add),
-              label: const Text('Add Sales Team Member'),
+    const border = Color(0xFFE2E8F0);
+    const primary = Color(0xFF2B5BB5);
+
+    final filtered = _salesTeam.where((item) {
+      final s = item as Map<String, dynamic>;
+      final name = (s['name'] ?? '').toString().toLowerCase();
+      final email = (s['email'] ?? '').toString().toLowerCase();
+      final phone = (s['phone'] ?? '').toString().toLowerCase();
+      return _teamQuery.isEmpty ||
+          name.contains(_teamQuery) ||
+          email.contains(_teamQuery) ||
+          phone.contains(_teamQuery);
+    }).toList();
+
+    return Container(
+      color: AdminOverview.background,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    onChanged: (v) => setState(() => _teamQuery = v.trim().toLowerCase()),
+                    decoration: InputDecoration(
+                      hintText: 'Search sales team...',
+                      hintStyle: const TextStyle(fontSize: 13.5, color: AdminOverview.muted),
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AdminOverview.muted),
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: primary, width: 1.4),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: 'Add Sales Member',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _showAddSalesDialog,
+                    child: Container(
+                      height: 44,
+                      width: 44,
+                      decoration: BoxDecoration(
+                        color: primary,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.person_add_outlined, size: 20, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _salesTeam.length,
-            itemBuilder: (_, i) {
-              final s = _salesTeam[i] as Map<String, dynamic>;
-              return Card(
-                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                child: ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.person)),
-                  title: Text(s['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('${s['email']}  •  ${s['phone']}'),
-                  trailing: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text('${s['assigned_leads']} leads', style: const TextStyle(fontWeight: FontWeight.bold)),
-                      Text('${s['converted_leads']} converted', style: const TextStyle(fontSize: 12, color: Colors.green)),
-                    ],
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(
+                    child: Text('No sales team members found.', style: TextStyle(color: AdminOverview.muted)),
+                  )
+                : RefreshIndicator(
+                    color: primary,
+                    onRefresh: _loadAll,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final s = filtered[i] as Map<String, dynamic>;
+                        final name = (s['name'] ?? '').toString();
+                        final email = (s['email'] ?? '').toString();
+                        final phone = (s['phone'] ?? '').toString();
+                        final assigned = s['assigned_leads'] ?? 0;
+                        final converted = s['converted_leads'] ?? 0;
+
+                        return Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: border),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: IntrinsicHeight(
+                            child: Row(
+                              children: [
+                                Container(width: 4, color: primary),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AdminOverview.ink,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                phone.isNotEmpty ? '$email  •  $phone' : email,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: AdminOverview.muted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                          children: [
+                                            Text(
+                                              '$assigned leads',
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                                color: AdminOverview.ink,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '$converted converted',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: Color(0xFF16A34A),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
-                ),
-              );
-            },
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
   Widget _buildCallsTab() {
-    if (_calls.isEmpty) {
-      return const Center(child: Text('No call recordings saved yet.'));
-    }
-    return RefreshIndicator(
-      onRefresh: _loadAll,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(10),
-        itemCount: _calls.length,
-        itemBuilder: (_, i) {
-          final c = _calls[i] as Map<String, dynamic>;
-          return CallAudioCard(call: c, showSalesRep: true);
-        },
+    const border = Color(0xFFE2E8F0);
+    const primary = Color(0xFF2B5BB5);
+    const tint = Color(0xFFEFF6FF);
+
+    final filtered = _calls.where((item) {
+      final c = item as Map<String, dynamic>;
+      final lead = (c['lead_name'] ?? '').toString().toLowerCase();
+      final rep = (c['sales_user_name'] ?? '').toString().toLowerCase();
+      final phone = (c['phone_number'] ?? '').toString().toLowerCase();
+      final status = (c['lead_status_after'] ?? 'Follow-Up').toString();
+
+      final matchesQuery = _callQuery.isEmpty ||
+          lead.contains(_callQuery) ||
+          rep.contains(_callQuery) ||
+          phone.contains(_callQuery);
+      if (!matchesQuery) return false;
+
+      if (_callFilter == 'All') return true;
+      return status == _callFilter;
+    }).toList();
+
+    return Container(
+      color: AdminOverview.background,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            child: TextField(
+              onChanged: (v) => setState(() => _callQuery = v.trim().toLowerCase()),
+              decoration: InputDecoration(
+                hintText: 'Search recordings by lead, rep or phone...',
+                hintStyle: const TextStyle(fontSize: 13.5, color: AdminOverview.muted),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AdminOverview.muted),
+                filled: true,
+                fillColor: Colors.white,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: border),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: primary, width: 1.4),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: ['All', 'Converted', 'Follow-Up', 'Not Interested'].map((f) {
+                final active = _callFilter == f;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(f),
+                    selected: active,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _callFilter = f),
+                    labelStyle: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      color: active ? primary : AdminOverview.muted,
+                    ),
+                    selectedColor: tint,
+                    backgroundColor: Colors.white,
+                    side: BorderSide(color: active ? const Color(0xFFBFDBFE) : border),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(
+                    child: Text('No call recordings found.', style: TextStyle(color: AdminOverview.muted)),
+                  )
+                : RefreshIndicator(
+                    color: primary,
+                    onRefresh: _loadAll,
+                    child: ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+                      itemCount: filtered.length,
+                      itemBuilder: (_, i) {
+                        final c = filtered[i] as Map<String, dynamic>;
+                        return CallAudioCard(call: c, showSalesRep: true);
+                      },
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
   }

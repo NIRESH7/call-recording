@@ -134,102 +134,188 @@ class _CallAudioCardState extends State<CallAudioCard> {
     final maxMs = _duration.inMilliseconds > 0 ? _duration.inMilliseconds.toDouble() : 1.0;
     final posMs = _position.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
 
-    return Card(
+    const border = Color(0xFFE2E8F0);
+    const primary = Color(0xFF2B5BB5);
+    const ink = Color(0xFF0F172A);
+    const muted = Color(0xFF64748B);
+
+    final Color accent = switch (status) {
+      'Converted' => const Color(0xFF16A34A),
+      'Not Interested' => const Color(0xFFDC2626),
+      _ => primary,
+    };
+
+    final notes = ((c['notes'] as String?) ?? '').trim();
+    final remarks = ((c['remarks'] as String?) ?? '').trim();
+
+    return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      elevation: 1.5,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${c['lead_name'] ?? 'Lead'}',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.showSalesRep
-                            ? 'By: ${c['sales_user_name'] ?? ''}  •  ${c['phone_number'] ?? ''}'
-                            : '${c['phone_number'] ?? ''}  •  ${c['duration_seconds'] ?? 0}s',
-                        style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
-                      ),
-                    ],
-                  ),
-                ),
-                Chip(
-                  label: Text(status, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                  backgroundColor: status == 'Converted' ? Colors.green.shade100 : const Color(0xFFE0E7FF),
-                  visualDensity: VisualDensity.compact,
-                ),
-                if (widget.onEdit != null)
-                  IconButton(
-                    icon: const Icon(Icons.edit_note),
-                    tooltip: 'Edit Notes & Status',
-                    onPressed: widget.onEdit,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: _hasAudio
-                  ? Row(
+            Container(width: 4, color: accent),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        IconButton.filled(
-                          onPressed: _isLoading ? null : _togglePlay,
-                          style: IconButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A)),
-                          icon: _isLoading
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                                )
-                              : Icon(_isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white),
-                        ),
-                        IconButton(
-                          onPressed: _isLoading ? null : _replay,
-                          tooltip: 'Replay from start',
-                          icon: const Icon(Icons.replay, color: Color(0xFF1E3A8A)),
-                        ),
                         Expanded(
-                          child: Slider(
-                            value: posMs,
-                            min: 0,
-                            max: maxMs,
-                            onChanged: (v) async {
-                              await _player.seek(Duration(milliseconds: v.toInt()));
-                            },
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${c['lead_name'] ?? 'Lead'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.showSalesRep
+                                    ? '${c['sales_user_name'] ?? ''}  •  ${c['phone_number'] ?? ''}'
+                                    : '${c['phone_number'] ?? ''}  •  ${_fmt(_duration)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5, color: muted),
+                              ),
+                            ],
                           ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
-                          '${_fmt(_position)} / ${_fmt(_duration)}',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                          status,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: accent,
+                          ),
                         ),
+                        if (widget.onEdit != null)
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 18, color: muted),
+                            tooltip: 'Edit Notes & Status',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: widget.onEdit,
+                          ),
                       ],
-                    )
-                  : const Padding(
-                      padding: EdgeInsets.all(6),
-                      child: Text('No audio attached to this call.', style: TextStyle(fontSize: 12, color: Colors.grey)),
                     ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: border),
+                      ),
+                      child: _hasAudio
+                          ? Row(
+                              children: [
+                                SizedBox(
+                                  width: 34,
+                                  height: 34,
+                                  child: IconButton(
+                                    onPressed: _isLoading ? null : _togglePlay,
+                                    padding: EdgeInsets.zero,
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: primary,
+                                      shape: const CircleBorder(),
+                                    ),
+                                    icon: _isLoading
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                          )
+                                        : Icon(
+                                            _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                            size: 20,
+                                            color: Colors.white,
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 3,
+                                      activeTrackColor: primary,
+                                      inactiveTrackColor: const Color(0xFFDBEAFE),
+                                      thumbColor: primary,
+                                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                                    ),
+                                    child: Slider(
+                                      value: posMs,
+                                      min: 0,
+                                      max: maxMs,
+                                      onChanged: (v) async {
+                                        await _player.seek(Duration(milliseconds: v.toInt()));
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${_fmt(_position)} / ${_fmt(_duration)}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: muted,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 30,
+                                  height: 30,
+                                  child: IconButton(
+                                    onPressed: _isLoading ? null : _replay,
+                                    padding: EdgeInsets.zero,
+                                    tooltip: 'Replay',
+                                    icon: const Icon(Icons.replay_rounded, size: 17, color: primary),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 4),
+                              child: Text(
+                                'No audio attached',
+                                style: TextStyle(fontSize: 12, color: muted),
+                              ),
+                            ),
+                    ),
+                    if (notes.isNotEmpty || remarks.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      if (notes.isNotEmpty)
+                        Text(
+                          'Notes: $notes',
+                          style: const TextStyle(fontSize: 12.5, color: ink),
+                        ),
+                      if (remarks.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            'Remarks: $remarks',
+                            style: const TextStyle(fontSize: 12.5, color: muted),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-            if (((c['notes'] as String?) ?? '').isNotEmpty || ((c['remarks'] as String?) ?? '').isNotEmpty) ...[
-              const SizedBox(height: 8),
-              if (((c['notes'] as String?) ?? '').isNotEmpty)
-                Text('Notes: ${c['notes']}', style: const TextStyle(fontSize: 13)),
-              if (((c['remarks'] as String?) ?? '').isNotEmpty)
-                Text('Remarks: ${c['remarks']}', style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
-            ],
           ],
         ),
       ),
